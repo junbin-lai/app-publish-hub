@@ -20,8 +20,10 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 import urllib.parse
+from html.parser import HTMLParser
 from typing import Any, Dict, List
 
 from ..base import StoreAdapter, StoreError
@@ -29,6 +31,48 @@ from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, s
 from ..upload_progress import make_multipart_monitor
 
 _DOMAIN = "https://developer-api.vivo.com.cn/router/rest"
+_REPORT_URL = re.compile(
+    r"https://dev\.vivo\.com\.cn/reviewReport/[0-9]+/[0-9]+\?"
+    r"(?:recordNo=[0-9]+(?:&recordNo32=[A-Za-z0-9_-]*)?"
+    r"|recordNo32=[A-Za-z0-9_-]*&recordNo=[0-9]+)"
+)
+
+
+class _ReviewReason(HTMLParser):
+    """提取 vivo unPassReason 中的纯文本原因与审核报告链接。"""
+
+    def __init__(self, value: str) -> None:
+        super().__init__()
+        self.text: List[str] = []
+        self.report_url = ""
+        self._link_depth = 0
+        try:
+            self.feed(value)
+            self.close()
+        except (AssertionError, NotImplementedError):
+            pass
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self._link_depth += 1
+            hrefs = [value for name, value in attrs if name == "href"]
+            if (
+                not self.report_url
+                and len(hrefs) == 1
+                and hrefs[0]
+                and _REPORT_URL.fullmatch(hrefs[0])
+            ):
+                self.report_url = hrefs[0]
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._link_depth:
+            self._link_depth -= 1
+
+    def handle_data(self, data):
+        if not self._link_depth:
+            text = data.strip(" \t\r\n>")
+            if text:
+                self.text.append(text)
 
 
 class VivoAdapter(StoreAdapter):
@@ -234,15 +278,17 @@ class VivoAdapter(StoreAdapter):
         data = payload.get("data") or {}
         version = data.get("versionName") or ""
         vcode = data.get("versionCode") or ""
-        status = data.get("status")  # 3=已上架? saleStatus=1?
+        status = data.get("status")
         sale = data.get("saleStatus")
         update_desc = data.get("updateDesc") or ""
         online_type = data.get("onlineType")
 
         state = AuditState.UNKNOWN
-        # status: 0=草稿/空 1=审核中 2=审核中 3=审核通过; saleStatus=0 不可售 1=可售(已上架)
+        # status 表示当前版本审核状态（4=审核不通过优先），saleStatus 表示应用可售状态。
         sche_val = data.get("scheOnlineTime") or data.get("sche_online_time") or ""
-        if sale == 1:
+        if status in (4, "4"):
+            state = AuditState.REJECTED
+        elif sale == 1:
             state = AuditState.PUBLISHED  # 已上架（可售）
         elif status in (1, 2):
             state = AuditState.REVIEWING
@@ -262,7 +308,15 @@ class VivoAdapter(StoreAdapter):
 
         # 审核状态文字（标准化）
         note = ""
-        if state == AuditState.PENDING:
+        report_url = ""
+        if state == AuditState.REJECTED:
+            reason = _ReviewReason(str(data.get("unPassReason") or ""))
+            note = f"{version} 审核未通过".strip()
+            details = " ".join(reason.text)
+            if details and details not in {"审核不通过", "审核未通过"}:
+                note += f"。{details}"
+            report_url = reason.report_url
+        elif state == AuditState.PENDING:
             if online_type == 2 and sche_val:
                 note = f"待发布（定时 {short_schedule(sche_val)}）"
             else:
@@ -282,5 +336,6 @@ class VivoAdapter(StoreAdapter):
                            reviewing_version_names=reviewing_names,
                            draft_version_names=draft_names,
                            audit_note=note,
+                           review_report_url=report_url,
                            review_message="；".join(msgs),
                            raw=payload, checked_at=utcnow_iso())

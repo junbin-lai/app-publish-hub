@@ -304,7 +304,7 @@ class AppleAdapter(StoreAdapter):
             state = AuditState.REVIEWING
         elif pending:
             state = AuditState.PENDING
-        elif rejected and not live:
+        elif rejected:
             state = AuditState.REJECTED
         elif live:
             state = AuditState.PUBLISHED

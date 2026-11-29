@@ -59,6 +59,8 @@ ALL_PLATFORMS = PUBLISH_PLATFORMS - {"apple"}
 # 避免误写误删真实发布历史（config/tasks_history.json）
 _HISTORY_FILE = os.environ.get("APPSTORE_HISTORY_FILE") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "config", "tasks_history.json")
+_LIVE_CACHE_FILE = os.environ.get("APPSTORE_LIVE_CACHE_FILE") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "config", "live_versions_cache.json")
 _HISTORY_MAX = 500  # 仅限制 /api/tasks 返回给前端的条数（落盘不裁剪，历史永久保留）
 
 _TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
@@ -1078,6 +1080,65 @@ def _local_version_name_map(app_id: str, platform: str) -> Dict[int, str]:
     return m
 
 
+_live_cache_lock = threading.Lock()
+_live_cache_loaded = False
+_LIVE_CACHE: Dict[str, Dict[str, Dict[str, Any]]] = {}
+
+
+def _live_cache_path() -> str:
+    p = os.path.abspath(_LIVE_CACHE_FILE)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    return p
+
+
+def _ensure_live_cache_loaded() -> None:
+    global _live_cache_loaded
+    if _live_cache_loaded:
+        return
+    try:
+        with open(_live_cache_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            _LIVE_CACHE.update(data)
+    except Exception:
+        pass
+    _live_cache_loaded = True
+
+
+def _sync_live_version_cache(app_id: str, platform_key: str, status_dict: Dict[str, Any]) -> None:
+    """记录已确认的在架版本；当审核中/待发布/被拒且接口未返回线上版本时用本地缓存补齐。"""
+    names = [str(x) for x in (status_dict.get("live_version_names") or []) if str(x)]
+    codes = list(status_dict.get("live_version_codes") or [])
+    state = str(status_dict.get("state") or "")
+    with _live_cache_lock:
+        _ensure_live_cache_loaded()
+        if names or codes:
+            app_cache = _LIVE_CACHE.setdefault(app_id, {})
+            prev = app_cache.get(platform_key) or {}
+            if prev.get("names") != names or prev.get("codes") != codes:
+                app_cache[platform_key] = {
+                    "names": names,
+                    "codes": codes,
+                    "updated_at": status_dict.get("checked_at") or "",
+                }
+                try:
+                    path = _live_cache_path()
+                    tmp = path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(_LIVE_CACHE, f, ensure_ascii=False, indent=1)
+                    _preserve_mode(tmp, path)
+                    os.replace(tmp, path)
+                except Exception as e:
+                    _dlog("已上架版本缓存写盘", f"失败: {e!r}")
+        elif state in ("reviewing", "pending", "rejected", "draft", "submitted"):
+            cached = (_LIVE_CACHE.get(app_id) or {}).get(platform_key) or {}
+            c_names = [str(x) for x in (cached.get("names") or []) if str(x)]
+            c_codes = list(cached.get("codes") or [])
+            if c_names or c_codes:
+                status_dict["live_version_names"] = c_names
+                status_dict["live_version_codes"] = c_codes
+
+
 def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """查询某应用在各平台的状态（/api/status 与飞书机器人共用这套实现）。
 
@@ -1089,13 +1150,26 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
     if not package:
         raise StoreError(f"应用 {app_id} 尚未配置 package_name")
     creds = load_credentials(Handler.credentials_path)
+    huawei_harmony_pkg = str(app.get("huawei_harmony_package") or "").strip()
+    split_huawei = bool(huawei_harmony_pkg and huawei_harmony_pkg != package)
+
     if platform == "all":
-        targets = [k for k in creds if k in PLATFORM_VALUES]
+        raw_targets = [k for k in creds if k in PLATFORM_VALUES]
     else:
         parts = [p.strip() for p in platform.split(",") if p.strip()]
-        targets = [p for p in parts if p in creds] or [platform]
+        raw_targets = [
+            p for p in parts
+            if p in creds or (split_huawei and p in ("huawei_android", "huawei_harmony") and "huawei" in creds)
+        ] or [platform]
 
-    huawei_harmony_pkg = app.get("huawei_harmony_package") or ""
+    targets: List[str] = []
+    for k in raw_targets:
+        if k == "huawei" and split_huawei:
+            for sub in ("huawei_android", "huawei_harmony"):
+                if sub not in targets:
+                    targets.append(sub)
+        elif k not in targets:
+            targets.append(k)
 
     def query_one(key: str) -> Dict[str, Any]:
         # 网络类瞬时错误重试一次（并发查询时偶发连接失败，重试后大多能恢复）；
@@ -1103,8 +1177,13 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
         last_err: Exception = StoreError(f"查询 {key} 失败")
         for attempt in (1, 2):
             try:
-                adapter = get_adapter(key, creds)
-                if key == "huawei" and huawei_harmony_pkg:
+                provider = "huawei" if key in ("huawei_android", "huawei_harmony") else key
+                adapter = get_adapter(provider, creds)
+                if key == "huawei_android":
+                    s = adapter.query_status(package)
+                elif key == "huawei_harmony":
+                    s = adapter.query_status(huawei_harmony_pkg)
+                elif key == "huawei" and huawei_harmony_pkg:
                     s = adapter.query_status(package, huawei_harmony_pkg)
                 elif key == "qq":
                     # 应用宝：带上本地最近提审记录，用于定时发布「待发布」推断
@@ -1119,7 +1198,7 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
                     )
                 else:
                     s = adapter.query_status(package)
-                return {
+                res = {
                     "platform": key, "state": s.state.value,
                     "live_version_codes": s.live_version_codes,
                     "live_version_names": s.live_version_names,
@@ -1129,11 +1208,14 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
                     "alpha_version_names": list(getattr(s, "alpha_version_names", [])),
                     "internal_version_names": list(getattr(s, "internal_version_names", [])),
                     "audit_note": s.audit_note,
+                    "review_report_url": getattr(s, "review_report_url", ""),
                     "google_release_now": bool(getattr(s, "google_release_now", False)),
                     "apple_release_now": bool(getattr(s, "apple_release_now", False)),
                     "review_message": s.review_message,
                     "checked_at": s.checked_at,
                 }
+                _sync_live_version_cache(app_id, key, res)
+                return res
             except StoreError as e:
                 last_err = e
                 if attempt == 1 and _is_transient_query_error(str(e)):

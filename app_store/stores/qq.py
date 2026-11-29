@@ -286,7 +286,6 @@ class QQAdapter(StoreAdapter):
                 # 该接口不返回待审版本号，用本地最近一次成功提审的版本补上，
                 # 否则分享图/App发布中枢的「审核中」只有一句文案、看不到版本号
                 state = AuditState.REVIEWING
-                note = "应用更新审核中"
                 if local_release:
                     lv_name = str(local_release.get("version_name") or "")
                     lv_code = local_release.get("version_code")
@@ -294,6 +293,8 @@ class QQAdapter(StoreAdapter):
                         reviewing_names = [f"{lv_name}（{lv_code}）"]
                     elif lv_name or lv_code not in (None, ""):
                         reviewing_names = [str(lv_name or lv_code)]
+                if not reviewing_names:
+                    note = "应用更新审核中"
             elif audit == 2:
                 state = AuditState.REJECTED
                 note = ("审核未通过：" + reason) if reason else "审核未通过"
@@ -305,19 +306,27 @@ class QQAdapter(StoreAdapter):
         except StoreError as e:
             review_msg = f"审核状态查询失败: {e}"
 
-        # 已上架版本 = 详情返回的线上版本（仅 PUBLISHED 时；
-        # REVIEWING/REJECTED 期间详情版本语义不明，不放已上架列表）
-        live_names = [vname] if vname and state == AuditState.PUBLISHED else []
-        live_codes = [vcode_i] if vcode_i and state == AuditState.PUBLISHED else []
+        local_vc = 0
+        if local_release:
+            try:
+                local_vc = int(local_release.get("version_code") or 0)
+            except (TypeError, ValueError):
+                local_vc = 0
+
+        # 已上架版本 = 详情返回的线上版本：
+        # PUBLISHED 时直接展示；非 PUBLISHED 期间若详情版本号小于本地最近提审版本号，
+        # 说明详情返回的是线上在架老版本，保留展示。
+        show_live = bool(vname) and (
+            state == AuditState.PUBLISHED
+            or (local_vc > 0 and vcode_i > 0 and vcode_i < local_vc)
+        )
+        live_names = [vname] if show_live else []
+        live_codes = [vcode_i] if (vcode_i and show_live) else []
 
         # 定时发布推断：审核通过(3)但线上版本号仍小于本地最近提审版本号
         # → 定时时间未到、版本未上线。仅 audit==3 时推断（撤销(8)/查询失败不猜）。
         if (local_release and audit == 3 and state == AuditState.PUBLISHED
                 and local_release.get("online_time") and vcode_i):
-            try:
-                local_vc = int(local_release.get("version_code") or 0)
-            except (TypeError, ValueError):
-                local_vc = 0
             if local_vc > vcode_i:
                 state = AuditState.PENDING
                 note = f"待发布（定时 {short_schedule(local_release['online_time'])}）"

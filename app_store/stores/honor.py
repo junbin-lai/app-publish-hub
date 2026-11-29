@@ -441,7 +441,16 @@ class HonorAdapter(StoreAdapter):
         elif state == AuditState.REVIEWING:
             note = "审核中"
         elif state == AuditState.REJECTED:
-            note = "审核未通过"
+            # 剥离 HTML 标签并压缩空白，保留具体拒审原因
+            import html as _html
+            import re as _re
+            clean_msg = _re.sub(r"<[^>]+>", " ", _html.unescape(str(audit_msg)))
+            clean_msg = _re.sub(r"\s+", " ", clean_msg).strip()
+            base_note = f"{version} 审核未通过" if version else "审核未通过"
+            if clean_msg and clean_msg not in ("审核不通过", "审核未通过"):
+                note = f"{base_note}：{clean_msg}"
+            else:
+                note = base_note
         elif state == AuditState.DRAFT:
             note = "草稿"
         elif state == AuditState.PUBLISHED:

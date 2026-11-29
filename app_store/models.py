@@ -117,6 +117,7 @@ class StoreStatus:
     review_message: str = ""  # 平台附加信息（更新说明/releaseId 等，不在状态卡直接展示）
     checked_at: str = ""
     raw: Any = None
+    review_report_url: str = ""
 
     @property
     def summary(self) -> str:

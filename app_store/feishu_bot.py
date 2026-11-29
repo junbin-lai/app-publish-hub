@@ -66,7 +66,8 @@ _MENTION_TOKEN = re.compile(r"@_user_\d+\s*")
 _ALL_WORDS = ("全部", "所有", "all", "全部应用")
 
 PLATFORM_NAMES = {
-    "huawei": "华为", "oppo": "OPPO", "vivo": "VIVO", "xiaomi": "小米",
+    "huawei": "华为", "huawei_android": "华为 Android", "huawei_harmony": "华为鸿蒙",
+    "oppo": "OPPO", "vivo": "VIVO", "xiaomi": "小米",
     "honor": "荣耀", "google": "Google Play", "apple": "Apple", "qq": "应用宝",
 }
 

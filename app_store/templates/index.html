@@ -593,8 +593,8 @@ function doReleaseNow(platform){clh();var a=ST.cur;if(!a||!a.package_name){toast
 var label=platform==="google"?"Google 全量发布":(platform==="apple"?"Apple 立即发布":"华为立即上线");lg("== "+label+" "+a.name+" ==");busy(true);
 api("/api/release-now",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:platform})}).then(function(r){busy(false);if(r&&r.ok){lg(label+"请求成功"+(r.result&&r.result.message?"："+r.result.message:""),"ok");ds()}else{lg(label+"失败: "+((r&&r.error)||"未知错误"),"err")}}).catch(function(){busy(false);lg(label+"请求失败","err")})}
 function renderStatusGrid(s,errs){var e=document.getElementById("sg");if(!e)return;var sb=document.getElementById("shareBtn");errs=errs||[];
-var order={huawei:0,oppo:1,vivo:2,xiaomi:3,honor:4,google:5,apple:6,qq:7}
-var nm={huawei:"华为",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"}
+var order={huawei:0,huawei_android:0,huawei_harmony:1,oppo:2,vivo:3,xiaomi:4,honor:5,google:6,apple:7,qq:8}
+var nm={huawei:"华为",huawei_android:"华为 Android",huawei_harmony:"华为鸿蒙",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"}
 var list=(s||[]).slice().sort(function(a,b){return (order[a.platform]!==undefined?order[a.platform]:99)-(order[b.platform]!==undefined?order[b.platform]:99)});var gridList=list.slice();
 (errs||[]).forEach(function(x){gridList.push({platform:x.platform,_isErr:true,_err:(x.error||"未知错误")})});
 if(!gridList.length){ST.statuses=null;if(sb)sb.classList.add("hide");e.innerHTML='<div class=muted>无数据</div>';return}
@@ -606,7 +606,8 @@ var live=liveArr.length?liveArr.join("<br>"):"-";
 var rev=(x.reviewing_version_names||[]).join(", ");var draft=(x.draft_version_names||[]).join(", ");var beta=(x.beta_version_names||[]).join(", ");var alpha=(x.alpha_version_names||[]).join(", ");var inter=(x.internal_version_names||[]).join(", ");var tst=[];if(beta)tst.push("Beta:"+beta);if(alpha)tst.push("Alpha:"+alpha);if(inter)tst.push("内测:"+inter);var tstRow=tst.join(" ；");
 var note=(x.audit_note||"").trim();
 var revText=note?esc(note):(rev?esc(rev):(x.state==="reviewing"?"审核中":"-"));
-h+='<div class="card"><div class="section-head"><b style="font-size:var(--font-caption);white-space:nowrap">'+esc(nm[x.platform]||x.platform)+'</b><span style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;justify-content:flex-end">'+((x.platform==="huawei"&&x.state==="pending"&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'huawei\')">立即上线</button>':"")+((x.platform==="google"&&x.google_release_now&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'google\')">全量发布</button>':"")+((x.platform==="apple"&&x.apple_release_now&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'apple\')">立即发布</button>':"")+'<span class="state '+x.state+'" style="white-space:nowrap">'+stat(x.state)+'</span></span></div>'+row("已上架版本",'<span class=v style="white-space:pre-line">'+live+'</span>')+row("审核状态",revText)+row("草稿未送审",draft?esc(draft):"-")+(tstRow?row("内测版本",esc(tstRow)):"")+'</div>'});
+if(x.review_report_url)revText+='<div><a href="'+esc(x.review_report_url)+'" target="_blank" rel="noopener noreferrer">查看 vivo 审核报告</a></div>';
+h+='<div class="card"><div class="section-head"><b style="font-size:var(--font-caption);white-space:nowrap">'+esc(nm[x.platform]||x.platform)+'</b><span style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;justify-content:flex-end">'+(((x.platform==="huawei"||x.platform==="huawei_android")&&x.state==="pending"&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'huawei\')">立即上线</button>':"")+((x.platform==="google"&&x.google_release_now&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'google\')">全量发布</button>':"")+((x.platform==="apple"&&x.apple_release_now&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'apple\')">立即发布</button>':"")+'<span class="state '+x.state+'" style="white-space:nowrap">'+stat(x.state)+'</span></span></div>'+row("已上架版本",'<span class=v style="white-space:pre-line">'+live+'</span>')+row("审核状态",revText)+row("草稿未送审",draft?esc(draft):"-")+(tstRow?row("内测版本",esc(tstRow)):"")+'</div>'});
 e.innerHTML=h}
 function shareStatus(){
 var list=ST.statuses||[],a=ST.cur;
@@ -616,7 +617,7 @@ ic.onload=function(){drawShareCard(list,a,ic)};
 ic.onerror=function(){drawShareCard(list,a,null)};
 ic.src="/api/app/icon?app_id="+encodeURIComponent(a.id)+"&v="+Date.now()}
 function drawShareCard(list,a,ic){
-var nm={huawei:"华为",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"};
+var nm={huawei:"华为",huawei_android:"华为 Android",huawei_harmony:"华为鸿蒙",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"};
 var bd={published:["已上架","#e8f6ec","#157034"],reviewing:["审核中","#fdf0e7","#c93400"],pending:["待发布","#e8f1fd","#0066cc"],draft:["草稿","#f0f4f8","#43688c"],submitted:["已提交","#f0f4f8","#43688c"],rejected:["已拒绝","#fdeceb","#d70015"],unknown:["未知","#f2f2f7","#86868b"]};
 var FONT='-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
 var W=640,PX=34,HEAD=104,ROW=66,FOOT=44,SC=2;

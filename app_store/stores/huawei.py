@@ -213,7 +213,10 @@ class HuaweiAdapter(StoreAdapter):
 
         # HarmonyOS 应用：直接用 v3 查询
         if app_kind == "harmony":
-            return self._query_harmony(pk, cred.get("app_id", ""))
+            h_app_id = str(cred.get("app_id") or "").strip()
+            if not h_app_id:
+                raise StoreError(f"Harmony({pk}) 凭证缺 app_id")
+            return self._query_harmony(pk, h_app_id)
 
         # Android：v2 接口（appid-list → app-info）
         d = self._get("/api/publish/v2/appid-list", {"packageName": pk}, pk)

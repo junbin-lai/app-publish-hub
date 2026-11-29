@@ -329,11 +329,13 @@ class OPPOAdapter(StoreAdapter):
         elif state == AuditState.PUBLISHED:
             note = ""  # 已上架由徽章/已上架版本行表达，不进审核状态
 
-        # 驳回时把平台驳回原因带给前端（hover/详情可见）
+        # 驳回时把平台驳回原因同步写进 audit_note（状态卡展示）和 review_message
         review_msg = audit_name or ""
         if state == AuditState.REJECTED:
             reason = str(data.get("refuse_reason") or "").strip().replace("\r", "").replace("\n", " ")
             if reason:
+                if reason not in ("审核不通过", "审核未通过"):
+                    note = f"{note}：{reason}"
                 review_msg = f"{audit_name}：{reason}" if audit_name else reason
 
         return StoreStatus(self.platform, package_name, state,
