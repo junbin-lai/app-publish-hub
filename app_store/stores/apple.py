@@ -10,7 +10,7 @@
   "apple": {
     "country": "cn",
     "apps": {
-      "com.conex.philips": 1671595666
+      "com.example.app": 1234567890
     },
     "api_key": {
       "issuer_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
@@ -129,7 +129,7 @@ class AppleAdapter(StoreAdapter):
         return self._api_key
 
     def _app_id(self, package_name: str = "") -> str:
-        """返回 Apple 数字 App ID（如 1671595666）或 bundleId。"""
+        """返回 Apple 数字 App ID（如 1234567890）或 bundleId。"""
         entry = self._app_entry(package_name)
         if isinstance(entry, dict):
             aid = entry.get("app_id") or ""
@@ -638,7 +638,7 @@ class AppleAdapter(StoreAdapter):
         3. 凭证配置了 api_key（issuer_id, key_id, private_key_path）
 
         流程（参考 GitHub 主流实现）：
-        1. 创建 App Store 版本 -> 2. 关联构建 -> 3. 填本地化信息（更新说明） -> 4. 提交审核
+        1. 创建 App Store 版本 -> 1.5 写发布方式（手动/自动/定时） -> 2. 关联构建 -> 3. 填本地化信息（更新说明） -> 4. 提交审核
         """
         if not self._key_for(release.package_name):
             raise StoreError(
@@ -659,8 +659,10 @@ class AppleAdapter(StoreAdapter):
 
         if dry_run:
             extra = f"，构建 {sel.get('build_number') or sel_build_id}" if sel_build_id else "（按版本号匹配构建）"
+            rt = str((release.metadata or {}).get("apple_release_type") or "").upper()
+            rt_txt = self._RELEASE_TYPES.get(rt, rt or "（未指定）")
             return SubmitResult(self.platform, True,
-                                f"Apple: dry-run 通过（将发布 {version_str} 给 App ID {apple_app_id}{extra}）",
+                                f"Apple: dry-run 通过（将发布 {version_str} 给 App ID {apple_app_id}{extra}，发布方式：{rt_txt}）",
                                 state=AuditState.DRAFT)
 
         step_cb = (release.metadata or {}).get("_step_cb")
@@ -691,6 +693,9 @@ class AppleAdapter(StoreAdapter):
 
         if not version_id:
             raise StoreError(f"Apple 版本创建失败（versionString: {version_str}）")
+
+        # 1.5) 发布方式（新建与复用的版本都显式写一次，不再沿用上一版在 App Store Connect 的设置）
+        self._set_release_type(version_id, release, step_cb)
 
         # 2) 查找构建并关联到版本
         if sel_build_id:
@@ -895,6 +900,40 @@ class AppleAdapter(StoreAdapter):
             if p in tpl:
                 return tpl[p]
         return next(iter(tpl.values())) if tpl else {}
+
+    _RELEASE_TYPES = {"MANUAL": "手动（审核通过后待开发者发布）", "AUTOMATIC": "自动（审核通过后立即上线）",
+                      "SCHEDULED": "定时（审核通过后到点上线）"}
+
+    @staticmethod
+    def _earliest_release_date(raw: Any) -> str:
+        """把 online_time（'YYYY-MM-DDTHH:MM' 本地时间，或秒/毫秒时间戳）转成 App Store Connect
+        要求的 ISO 8601（带时区），作为 earliestReleaseDate。"""
+        try:
+            if isinstance(raw, (int, float)) or str(raw).strip().isdigit():
+                ts = float(raw)
+                dt = datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts)
+            else:
+                dt = datetime.fromisoformat(str(raw).strip().replace(" ", "T"))
+        except Exception as e:  # noqa: BLE001
+            raise StoreError(f"Apple 定时发布时间无法解析（{raw!r}）: {e}")
+        return dt.astimezone().isoformat(timespec="seconds")
+
+    def _set_release_type(self, version_id: str, release: Release, step_cb=None) -> None:
+        """写 App Store 版本的发布方式：MANUAL 手动 / AUTOMATIC 自动 / SCHEDULED 定时。"""
+        rt = str((release.metadata or {}).get("apple_release_type") or "").upper()
+        if rt not in self._RELEASE_TYPES:
+            raise StoreError(f"Apple 发布方式无效: {rt or '（空）'}，可选 {' / '.join(self._RELEASE_TYPES)}")
+        attrs: Dict[str, Any] = {"releaseType": rt}
+        if rt == "SCHEDULED":
+            ot = (release.metadata or {}).get("online_time")
+            if not ot:
+                raise StoreError("Apple 发布方式为定时发布时，必须先选择「定时上线」时间")
+            attrs["earliestReleaseDate"] = self._earliest_release_date(ot)
+        if step_cb:
+            step_cb("Apple 发布方式：" + self._RELEASE_TYPES[rt] + (" " + attrs["earliestReleaseDate"] if rt == "SCHEDULED" else ""))
+        self._asc_request("PATCH", f"/appStoreVersions/{version_id}", body={
+            "data": {"type": "appStoreVersions", "id": version_id, "attributes": attrs},
+        })
 
     def _set_version_localizations(self, apple_app_id: str, version_id: str,
                                    release: Release) -> None:

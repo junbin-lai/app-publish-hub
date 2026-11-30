@@ -6,7 +6,7 @@
   "users": [
     {"username": "laijunbin", "password": "改成你的密码", "role": "owner"},
     {"username": "xiaowang",  "password": "改成同事的密码", "role": "publisher",
-     "apps": ["kaadas-smart"]},
+     "apps": ["demo-app"]},
     {"username": "guest", "password": "改成密码", "role": "viewer"}
   ],
   "session_days": 14,

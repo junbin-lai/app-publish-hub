@@ -357,7 +357,7 @@ class GoogleAdapter(StoreAdapter):
 
             auto_review = bool((release.metadata or {}).get("auto_review")) or bool(self.credentials.get("auto_review"))
             release_mode = str((release.metadata or {}).get("release_mode") or "staged").lower()
-            # 发布方式（勾选「自动送审」时生效）：
+            # 发布方式（auto_review=True 时生效）：
             #   staged = 分阶段发布：inProgress + 百万分之一，审核通过后先放极小比例，再在 App发布中枢「全量发布」
             #   full   = 全量发布：completed，审核通过后 Google 自动 100% 上线
             # 不自动送审时仍存草稿（status=draft，需到 Play Console 手动送审）

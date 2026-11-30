@@ -1,4 +1,4 @@
-"""飞书群机器人（自建应用）：发布完成通知 + @机器人查状态。
+"""飞书群机器人（自建应用）：提审结束通知 + @机器人查状态。
 
 为什么是自建应用而不是群里的「自定义机器人 webhook」：
 - webhook 机器人只能往群里发文本/卡片，**收不到 @消息**（无法实现"@机器人查状态"）
@@ -66,7 +66,7 @@ _MENTION_TOKEN = re.compile(r"@_user_\d+\s*")
 _ALL_WORDS = ("全部", "所有", "all", "全部应用")
 
 PLATFORM_NAMES = {
-    "huawei": "华为", "huawei_android": "华为 Android", "huawei_harmony": "华为鸿蒙",
+    "huawei": "华为", "huawei_android": "华为 Android", "huawei_harmony": "华为 鸿蒙",
     "oppo": "OPPO", "vivo": "VIVO", "xiaomi": "小米",
     "honor": "荣耀", "google": "Google Play", "apple": "Apple", "qq": "应用宝",
 }
@@ -242,14 +242,14 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "")
     bad += [{"platform": r.get("platform"), "error": r.get("message") or "未成功"} for r in results if not r.get("ok")]
 
     if status == "done":
-        template, icon, word = "green", "✅", "发布完成"
+        template, icon, word = "green", "✅", "提审完成"
     elif status == "killed":
-        template, icon, word = "grey", "⏹", "发布已手动停止"
+        template, icon, word = "grey", "⏹", "提审已手动停止"
     elif ok_plats:
-        # 有成功也有失败：不要笼统写「发布失败」，否则成功的平台会被误读
-        template, icon, word = "orange", "⚠️", "部分平台失败"
+        # 有成功也有失败：不要笼统写「提审失败」，否则成功的平台会被误读
+        template, icon, word = "orange", "⚠️", "部分平台提审失败"
     else:
-        template, icon, word = "red", "❌", "发布失败"
+        template, icon, word = "red", "❌", "提审失败"
 
     # version_label 按实际发布内容组合且不带 v 前缀（如「6.22.0 + 鸿蒙 2.2.1」），直接拼接；
     # 旧记录回落裸 version_name
@@ -294,7 +294,7 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "")
         })
     elements.append({"tag": "hr"})
     elements.append({"tag": "note", "elements": [
-        {"tag": "plain_text", "content": "App 发布中枢 · 发布结束自动通知"},
+        {"tag": "plain_text", "content": "App 发布中枢 · 提审结束自动通知"},
     ]})
     return {"config": {"wide_screen_mode": True}, "header": {"template": template, "title": {"tag": "plain_text", "content": title}}, "elements": elements}
 
@@ -349,8 +349,8 @@ def strip_mentions(text: str) -> str:
 
 
 # 口语指令里的填充词：先剥掉再做应用匹配
-# （「凯迪仕智能发布状态」→「凯迪仕智能」；「查询凯迪仕app版本」→「凯迪仕」；
-#   「凯迪仕目前发布版本是？」→「凯迪仕」）
+# （「示例应用发布状态」→「示例应用」；「查询示例app版本」→「示例」；
+#   「示例目前发布版本是？」→「示例」）
 # 注意长词在前（循环按序替换，先吃掉长词避免留下残字）
 _FILLER_WORDS = (
     "发布状态", "上架状态", "审核状态", "应用状态", "查询状态",
@@ -381,7 +381,7 @@ def clean_command_keyword(cmd: str) -> str:
 def _name_tokens(name: str) -> List[str]:
     """应用名拆成可匹配的词：中文整段 + 英文单词。
 
-    「凯迪仕智能 (Kaadas Smart)」→ [凯迪仕智能, Kaadas, Smart]
+    「示例应用 (Demo Smart)」→ [示例应用, Demo, Smart]
     """
     parts = re.split(r"[\s()（）\-_/]+", str(name or ""))
     return [p for p in parts if len(p) >= 2]
@@ -391,9 +391,9 @@ def match_apps(apps: List[Dict[str, Any]], keyword: str) -> List[Dict[str, Any]]
     """关键词 → 应用匹配（大小写不敏感），四档优先级：
 
     1. 精确：关键词 == 名称/ID/包名
-    2. 模糊：关键词是名称/ID/包名的子串（凯迪、迪仕智能、homeacc 都在这档命中）
-    3. 反向：关键词里包含应用名的核心词（「凯迪仕智能发布状态」含「凯迪仕智能」；
-       或英数段出现在包名/ID 里，如 kaidishi）
+    2. 模糊：关键词是名称/ID/包名的子串（名称片段、包名片段都在这档命中）
+    3. 反向：关键词里包含应用名的核心词（「示例应用发布状态」含「示例应用」；
+       或英数段出现在包名/ID 里，如 demoapp）
     4. 分词：关键词按空白拆段后每段都出现在名称/ID/包名里（「easy key」→ EasyKey）
 
     多个命中时返回全部，由调用方提示用户说得更具体。
@@ -415,8 +415,8 @@ def match_apps(apps: List[Dict[str, Any]], keyword: str) -> List[Dict[str, Any]]
             continue
         hit = False
         # 反向：关键词里包含应用名的核心词
-        # 中文词按子串（凯迪仕智能 ⊂ 凯迪仕智能发布状态）；英文词按整词边界，
-        # 避免 Motorola Home Secure 的「Home」误命中「homeaccess」
+        # 中文词按子串（示例应用 ⊂ 示例应用发布状态）；英文词按整词边界，
+        # 避免应用名里的短英文词（如 Demo Home 的「Home」）误命中另一个包名里的同串字符
         for tok in _name_tokens(name):
             t = tok.lower()
             if re.search(r"[\u4e00-\u9fff]", t):
@@ -430,7 +430,7 @@ def match_apps(apps: List[Dict[str, Any]], keyword: str) -> List[Dict[str, Any]]
                     hit = True
                     break
         if not hit:
-            # 包名/ID 反向：关键词里的英数段（≥4 位）出现在包名或 ID 里（如 kaidishi）
+            # 包名/ID 反向：关键词里的英数段（≥4 位）出现在包名或 ID 里（如 demoapp）
             for seg in re.findall(r"[a-z0-9]{4,}", kw):
                 if seg in pl or seg in il:
                     reverse.append(a)
@@ -444,7 +444,7 @@ def match_apps(apps: List[Dict[str, Any]], keyword: str) -> List[Dict[str, Any]]
     for lst in (exact, fuzzy, reverse, tokened):
         if lst:
             return lst
-    # 兜底1：截尾回退——填充词表没料到的口语尾巴（「凯迪仕是」「凯迪仕哈」），
+    # 兜底1：截尾回退——填充词表没料到的口语尾巴（「示例是」「示例哈」），
     # 从结尾逐字截短重试，取能命中应用的最长前缀（只对含中文的关键词做）
     if re.search(r"[\u4e00-\u9fff]", kw):
         for end in range(len(kw), 1, -1):
@@ -455,7 +455,7 @@ def match_apps(apps: List[Dict[str, Any]], keyword: str) -> List[Dict[str, Any]]
                     or prefix in str(a.get("package_name") or "").lower()]
             if hits:
                 return hits
-    # 兜底2：错别字相似度（「KKHOEM」→KKhome、「凯迪士智能」→凯迪仕智能）
+    # 兜底2：错别字相似度（「DEMOSMRT」→Demo Smart、「示列应用」→示例应用）
     # 与名称/ID/包名/名称分词逐一算相似度，最高分 ≥0.72 才算命中；
     # 有多个分数接近的候选时全部返回，让用户选
     if len(kw) >= 4:
@@ -520,7 +520,7 @@ def handle_command_text(
         ok = board_config.save_feishu_fields(config_path, {"notify_chat_id": chat_id})
         if ok:
             _log("通知群已绑定: " + chat_id)
-            _say(f"✅ 已把本群绑定为发布通知群（chat_id={chat_id}），之后发布结束会在这里通知。")
+            _say(f"✅ 已把本群绑定为发布通知群（chat_id={chat_id}），之后提审结束会在这里通知。")
         else:
             _say("❌ 写入配置失败，请检查 config/board.json 是否可写。")
         return
@@ -890,11 +890,11 @@ def classify_publish_outcome(task: Dict[str, Any]) -> str:
 
     判定口径（2026-09-23 与产品确认）：
     - 勾选的平台全部「真实送审成功」→ all_success（国内平台提交即提审；
-      Google 必须勾了「自动送审」且提交成功才算送审，只存草稿不算）
+      Google 默认自动送审，提交成功即算送审；只存草稿不算）
     - 部分平台成功 → partial_success
     - 全部失败 → failed
     - 被手动停止 → killed
-    - 全部平台都只是草稿/未送审（如只发了 Google 且没勾自动送审）→ draft_only
+    - 全部平台都只是草稿/未送审（如脚本传 auto_review=false 只发了 Google 草稿）→ draft_only
     dry-run 任务不进这里（调用方已过滤）。
     """
     if task.get("status") == "killed":
@@ -1022,10 +1022,10 @@ def notify_publish_finished(task: Dict[str, Any], app_name: str) -> str:
 # board.json feishu.sheet 配置：
 #   {"wiki_token": "QjAl..."}          # 电子表格 wiki 链接末段（需 wiki:node:read + sheets:spreadsheet）
 #   {"spreadsheet_token": "ARvT..."}   # 或直接给电子表格 token（二选一，优先 spreadsheet_token）
-#   {"sheets": {"kkhome": "70aa40"}}   # 可选：app_id → 工作表 id 显式映射，覆盖按名称匹配
+#   {"sheets": {"demo-app": "70aa40"}}  # 可选：app_id → 工作表 id 显式映射，覆盖按名称匹配
 #
 # 结构：电子表格的每个工作表（标签页）对应一个应用，表名 = 应用名
-# （匹配忽略大小写/空格/括号，如工作表「凯迪仕智能」匹配应用「凯迪仕智能 (Kaadas Smart)」）。
+# （匹配忽略大小写/空格/括号，如工作表「示例应用」匹配应用「示例应用 (Demo Smart)」）。
 # 启动时自动补齐缺失的工作表；首次写入自动补表头，之后每次发布追加一行。
 # 列：应用 / 版本 / 结果 / 成功平台 / 失败明细 / 操作者 / 结束时间
 

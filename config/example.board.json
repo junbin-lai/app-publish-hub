@@ -33,7 +33,7 @@
     "notify_chat_id": "",
     "notify_on_publish": true,
     "notify_on": {
-      "_说明": "按发布结果场景控制群通知；默认「全部成功 / 部分失败 / 全部失败」都通知（Google 需勾「自动送审」且提交成功才算送审）。手动停止默认不通知。以后要改哪种改成 true/false 重启 App发布中枢即可。",
+      "_说明": "按发布结果场景控制群通知；默认「全部成功 / 部分失败 / 全部失败」都通知（Google 默认自动送审，提交成功即算送审）。手动停止默认不通知。以后要改哪种改成 true/false 重启 App发布中枢即可。",
       "all_success": true,
       "partial_success": true,
       "failed": true,

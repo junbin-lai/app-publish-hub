@@ -63,7 +63,7 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 - `.p8` 只在创建 Key 时可下载一次，丢失需吊销重建
 - Key 的角色需要 **App Manager**（或 Admin/Account Holder），否则拉构建会 403
 - 发布走「选择 TestFlight 已上传构建 → 关联版本 → 提交审核」，本机不需要 ipa
-- `apps` 里没有数字 ID 或没有可用密钥的应用，页面不会出现「苹果 App Store 信息」区块
+- `apps` 里没有数字 ID 或没有可用密钥的应用，页面不会出现「Apple构建版本」区块
 
 ### 小米应用商店
 

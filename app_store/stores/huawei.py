@@ -204,7 +204,7 @@ class HuaweiAdapter(StoreAdapter):
     def query_status(self, package_name: str, harmony_package: str = "") -> StoreStatus:
         """查询华为应用状态。
 
-        harmony_package 非空时（如凯迪仕 Android 应用传入 com.kaadas.lock），
+        harmony_package 非空时（如 Android 包名 com.example.app），
         同时查询 Android（v2）与 HarmonyOS（v3）版本并合并到同一状态卡片。
         """
         pk = package_name

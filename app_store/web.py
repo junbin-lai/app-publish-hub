@@ -12,7 +12,8 @@ API：
   GET  /api/validate          校验凭证（返回 ok 列表）
   POST /api/login             {username, password} → 会话 Cookie
   POST /api/logout            退出登录
-  POST /api/publish           {app_id, platform|all, dry_run}（publisher / owner）
+  POST /api/publish           {app_id, platform|all, dry_run, auto_review?}（publisher / owner；
+                              auto_review 缺省为 true，即 Google 提交后自动送审）
   POST /api/status            {app_id, platform?}（viewer 可用）
   GET  /api/users             用户列表（owner 看全部；其他角色只返回自己）
   POST /api/users             {username, password, role, apps?} 新增（仅 owner，密码自动哈希落盘）
@@ -706,6 +707,7 @@ def _publish_worker(tid: str):
         )
         release.metadata["auto_review"] = bool(params.get("auto_review"))
         release.metadata["release_mode"] = params.get("release_mode") or "staged"
+        release.metadata["apple_release_type"] = params.get("apple_release_type") or ""
         release.metadata["release_notes_l10n"] = params.get("release_notes_l10n") or {}
         # 华为 Harmony：只有选了 AGC 构建版本才走 Harmony 提审；不选则华为只发 Android 包
         # （Harmony 包名与 Android 包名不同，需一并带上供适配器匹配凭证）
@@ -844,7 +846,7 @@ def _publish_worker(tid: str):
         elif ok_n > 0:
             final_status, final_stage = "error", "部分失败"
         else:
-            final_status, final_stage = "error", "发布失败"
+            final_status, final_stage = "error", "提审失败"
         _update(tid, status=final_status, progress=100, stage=final_stage,
                 results=results, errors=errors)
         if kill_req:
@@ -2597,8 +2599,13 @@ class Handler(BaseHTTPRequestHandler):
         harmony_version = body.get("harmony_version") or None
         # Apple：提交 TestFlight 已上传的构建（build_id + 版本号 + 构建号）
         apple_build = body.get("apple_build") or None
-        auto_review = bool(body.get("auto_review"))
+        # 未传 auto_review 时默认自动送审（页面已去掉该开关；脚本显式传 false 才存草稿）
+        auto_review = True if body.get("auto_review") is None else bool(body.get("auto_review"))
         release_mode = body.get("release_mode") or "staged"
+        # Apple 发布方式：MANUAL 手动 / AUTOMATIC 自动 / SCHEDULED 定时（定时需配合 online_time）
+        apple_release_type = str(body.get("apple_release_type") or "").strip().upper()
+        if apple_release_type and apple_release_type not in ("MANUAL", "AUTOMATIC", "SCHEDULED"):
+            raise StoreError(f"apple_release_type 无效: {apple_release_type}，可选 MANUAL / AUTOMATIC / SCHEDULED")
 
         # 前置校验：APK/AAB 包名必须与应用目录中的 package_name 一致
         for label, p in (("AAB", aab_path), ("APK", apk_path)):
@@ -2631,9 +2638,10 @@ class Handler(BaseHTTPRequestHandler):
         with _task_lock:
             _TASKS[tid]["user"] = user.get("username") or ""
             # auto_review 同时存进任务本身：任务结束时 _PENDING_PATHS 会被清掉，
-            # 飞书通知要靠它判断 Google 是否真的送审（勾了自动送审才算送审成功）
+            # 飞书通知要靠它判断 Google 是否真的送审（自动送审才算送审成功）
             _TASKS[tid]["auto_review"] = auto_review
             _TASKS[tid]["release_mode"] = release_mode
+            _TASKS[tid]["apple_release_type"] = apple_release_type
             # 定时发布推断要用（应用宝接口无「待发布」状态，需比对本地提审版本号）：
             # 一并存进任务本身，随历史 JSON 持久化，重启后仍可查
             _TASKS[tid]["online_time"] = online_time
@@ -2646,6 +2654,7 @@ class Handler(BaseHTTPRequestHandler):
                 "apple_build": apple_build,
                 "auto_review": auto_review,
                 "release_mode": release_mode,
+                "apple_release_type": apple_release_type,
             })
         _step(tid, "任务已创建，后台发布中...")
 
