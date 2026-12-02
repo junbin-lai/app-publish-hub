@@ -220,6 +220,16 @@ def _clip(s: str, n: int = 90) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def _err_text(s: str, n: int = 500) -> str:
+    """失败明细原文（保留换行），仅在超过 n 字时截断。
+
+    平台返回的报错（如华为的 [AMIS] ... additional msg）常在 90 字后才给出
+    真正原因，用 _clip 会把关键信息截掉，因此失败明细单独放宽到 500 字。
+    """
+    s = str(s or "").strip()
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
 def _show_board_button() -> bool:
     """通知卡片是否带「打开App发布中枢」按钮（board.json feishu.show_board_button，默认 true）。
 
@@ -269,11 +279,17 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "")
     ]
     elements: List[Dict[str, Any]] = [{"tag": "div", "fields": fields}]
     if bad:
+        shown = bad[:6]
         lines = "\n".join(
-            f"❌ {PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}：{_clip(b.get('error'))}"
-            for b in bad[:6]
+            f"❌ {PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}：{_err_text(b.get('error'))}"
+            for b in shown
         )
-        more = f"\n…等共 {len(bad)} 个问题" if len(bad) > 6 else ""
+        tails = []
+        if len(bad) > 6:
+            tails.append(f"…等共 {len(bad)} 个问题")
+        if any(len(str(b.get("error") or "")) > 500 for b in shown):
+            tails.append("明细较长已省略，完整内容见 App发布中枢 · 发布历史")
+        more = ("\n" + "\n".join(tails)) if tails else ""
         elements.append({"tag": "div", "text": {"tag": "lark_md", "content": f"**失败明细**\n{lines}{more}"}})
     if image_key:
         elements.append({
@@ -1243,7 +1259,7 @@ def _publish_values(task: Dict[str, Any], app_name: str) -> Dict[str, str]:
         "结果": _status_word(task),
         "成功平台": "、".join(ok_plats) or "—",
         "失败明细": "\n".join(
-            f"{PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}: {_clip(b.get('message') or b.get('error'))}"
+            f"{PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}: {_err_text(b.get('message') or b.get('error'))}"
             for b in bad[:8]) or "—",
         "操作者": str(task.get("user") or ""),
         "结束时间": str(task.get("finished_at") or ""),
