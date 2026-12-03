@@ -720,6 +720,8 @@ def _publish_worker(tid: str):
         _step(tid, f"包名: {release.package_name} v{release.version_name or '?'}")
         if release.version_name:
             _update(tid, version_name=release.version_name)  # 实际发布的版本号（含 catalog 回落）
+        if release.version_code:
+            _update(tid, version_code=release.version_code)
         # 版本标签：按任务实际发布内容组合（安卓 / 鸿蒙 / iOS，版本号不带 v 前缀），随任务持久化，
         # 供飞书通知标题、电子表格与前端历史展示。只发鸿蒙/苹果时不再显示残留的安卓 version_name。
         # 安卓段以「是否携带了安卓安装包」为准：只发鸿蒙的华为任务没有 APK/AAB，不能显示安卓版本号
@@ -1216,6 +1218,10 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
                     "review_message": s.review_message,
                     "checked_at": s.checked_at,
                 }
+                if key == "oppo":
+                    current = (s.raw or {}).get("data") or {}
+                    res["current_version_code"] = int(current.get("version_code") or 0)
+                    res["current_version_name"] = str(current.get("version_name") or "")
                 _sync_live_version_cache(app_id, key, res)
                 return res
             except StoreError as e:
@@ -1360,6 +1366,7 @@ def _notify_feishu_publish(tid: str) -> None:
         snapshot = {
             "app_id": t.get("app_id"), "platform": t.get("platform"),
             "version_name": t.get("version_name"), "version_label": t.get("version_label"),
+            "version_code": t.get("version_code"),
             "status": t.get("status"),
             "stage": t.get("stage"), "results": list(t.get("results") or []),
             "errors": list(t.get("errors") or []), "dry_run": t.get("dry_run"),

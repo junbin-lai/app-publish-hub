@@ -22,12 +22,14 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
 from . import board_config
 from .base import StoreError
+from .models import AuditState
 
 try:
     import lark_oapi as lark  # noqa: N813
@@ -38,7 +40,7 @@ except ImportError:
 # web.py 注入的运行环境（避免 feishu_bot 反向 import web 造成循环依赖）
 _ENV: Dict[str, Any] = {
     "board_config_path": "config/board.json",
-    # query_status(app_id) -> (statuses, errors)；icon(app_id) -> bytes 或 None
+    # query_status(app_id, platform="all") -> (statuses, errors)；icon(app_id) -> bytes 或 None
     "query_status": None,
     "icon": None,
     # apps() -> 应用目录列表（[{id,name,package_name,...}]）
@@ -239,7 +241,8 @@ def _show_board_button() -> bool:
     return bool(fs.get("show_board_button", True))
 
 
-def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "") -> Dict[str, Any]:
+def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "",
+                       *, oppo_status: str = "") -> Dict[str, Any]:
     """发布结束通知卡片（interactive card JSON）。"""
     status = task.get("status")
     # 组合版本标签（安卓 v… + 鸿蒙 v… + iOS v…，按实际发布内容拼装）；
@@ -291,6 +294,8 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "")
             tails.append("明细较长已省略，完整内容见 App发布中枢 · 发布历史")
         more = ("\n" + "\n".join(tails)) if tails else ""
         elements.append({"tag": "div", "text": {"tag": "lark_md", "content": f"**失败明细**\n{lines}{more}"}})
+    if oppo_status:
+        elements.append({"tag": "div", "text": {"tag": "lark_md", "content": f"**OPPO** · {oppo_status}"}})
     if image_key:
         elements.append({
             "tag": "img",
@@ -943,9 +948,58 @@ _NOTIFY_SCENARIOS_DEFAULT = {
     "draft_only": False,       # 只存了草稿未送审（如 Google 未勾自动送审）
 }
 
+_OPPO_STATUS_WAIT = 120
+_OPPO_STATUS_INTERVAL = 10
+_OPPO_STATUS_UNCONFIRMED = "已提交，审核状态待同步"
+
+
+def _wait_for_oppo_status(query: Callable, task: Dict[str, Any], statuses: List[Dict[str, Any]]) -> str:
+    """等本次版本的审核状态可查，并更新分享图里的 OPPO 状态。"""
+    try:
+        version_code = int(task.get("version_code") or 0)
+    except (TypeError, ValueError):
+        version_code = 0
+    version_name = str(task.get("version_name") or "").strip()
+    if not (version_code or version_name):
+        return _OPPO_STATUS_UNCONFIRMED
+
+    index = next((i for i, status in enumerate(statuses) if status.get("platform") == "oppo"), len(statuses))
+    deadline = time.monotonic() + _OPPO_STATUS_WAIT
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        while True:
+            current = statuses[index] if index < len(statuses) else {}
+            matches = (current.get("current_version_code") == version_code if version_code
+                       else current.get("current_version_name") == version_name)
+            state = current.get("state")
+            if matches and state in ("reviewing", "pending", "published", "rejected"):
+                return AuditState(state).display_name
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(_OPPO_STATUS_INTERVAL, remaining))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            future = pool.submit(query, task.get("app_id"), "oppo")
+            if not wait([future], timeout=remaining).done:
+                break
+            try:
+                refreshed, _ = future.result()
+            except Exception as e:
+                _log(f"OPPO 提审状态回查失败: {e}")
+                continue
+            if refreshed:
+                statuses[index:index + 1] = refreshed
+    finally:
+        # 查询还在等待网络响应时，通知也能在窗口结束后继续发送。
+        pool.shutdown(wait=False, cancel_futures=True)
+    return _OPPO_STATUS_UNCONFIRMED
+
 
 def notify_publish_finished(task: Dict[str, Any], app_name: str) -> str:
-    """发布任务结束后发通知（应在独立线程调用，本函数不再起线程）。
+    """发布任务结束后发通知（由后台通知线程调用）。
 
     是否通知由 board.json feishu.notify_on 按场景控制（默认开启 all_success /
     partial_success / failed，即成功、部分失败、全部失败都发；手动停止与仅存草稿不发）。
@@ -998,24 +1052,33 @@ def notify_publish_finished(task: Dict[str, Any], app_name: str) -> str:
         image_key = ""
         query = _ENV.get("query_status")
         icon_fn = _ENV.get("icon")
+        statuses = []
         if query:
             try:
-                statuses, _errors = query(task.get("app_id"))
-                if statuses:
-                    from .share_image import render_status_image
-                    checked_at = next((s.get("checked_at") or "" for s in statuses), "")
-                    icon_bytes = None
-                    if icon_fn:
-                        try:
-                            icon_bytes = icon_fn(task.get("app_id"))
-                        except Exception:
-                            icon_bytes = None
-                    png = render_status_image(app_name, statuses, icon_bytes=icon_bytes, checked_at=checked_at)
-                    if png:
-                        image_key = upload_image(app_id_key, app_secret, png)
+                statuses, _ = query(task.get("app_id"))
+            except Exception as e:
+                _log(f"通知状态查询失败: {e}")
+        oppo_status = ""
+        if scenario in ("all_success", "partial_success") and any(
+            r.get("ok") and r.get("platform") == "oppo" for r in (task.get("results") or [])
+        ):
+            oppo_status = _wait_for_oppo_status(query, task, statuses) if query else _OPPO_STATUS_UNCONFIRMED
+        if statuses:
+            try:
+                from .share_image import render_status_image
+                checked_at = next((s.get("checked_at") or "" for s in statuses), "")
+                icon_bytes = None
+                if icon_fn:
+                    try:
+                        icon_bytes = icon_fn(task.get("app_id"))
+                    except Exception:
+                        icon_bytes = None
+                png = render_status_image(app_name, statuses, icon_bytes=icon_bytes, checked_at=checked_at)
+                if png:
+                    image_key = upload_image(app_id_key, app_secret, png)
             except Exception as e:
                 _log(f"通知分享图生成失败（不影响卡片发送）: {e}")
-        card = build_publish_card(task, app_name, image_key)
+        card = build_publish_card(task, app_name, image_key, oppo_status=oppo_status)
         card_json = json.dumps(card, ensure_ascii=False)
         sent, failed = [], []
         for cid in chat_ids:
