@@ -114,6 +114,12 @@ _COMMIT_RETRY_DELAY = 8  # 秒，第 n 次重试等待 n 倍
 _EDIT_GONE_MARK = "This Edit has been deleted"
 
 
+def _short_err(e: Any, n: int = 180) -> str:
+    """把异常压成一行短文本（写页面日志用，避免整段 HTML/JSON 刷屏）。"""
+    s = re.sub(r"\s+", " ", str(e or "")).strip()
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
 class GoogleAdapter(StoreAdapter):
     platform = Platform.GOOGLE
     display_name = "Google Play"
@@ -286,6 +292,7 @@ class GoogleAdapter(StoreAdapter):
                 recreated = False
                 for attempt in range(3):
                     pf = _ProgressFile(str(path), fs, pc)
+                    t0 = time.monotonic()
                     try:
                         resp, content = service._http.request(
                             upload_url, method="POST", body=pf,
@@ -294,6 +301,8 @@ class GoogleAdapter(StoreAdapter):
                         if resp.status != 200:
                             body = (content.decode("utf-8", "replace")
                                     if isinstance(content, (bytes, bytearray)) else str(content))
+                            sent_mb = getattr(pf, "_sent", 0) / 1024 / 1024
+                            cost = time.monotonic() - t0
                             if _EDIT_GONE_MARK in body and not recreated:
                                 # 大包上传太慢（本次 230MB 传了 33 分钟）或被其他会话的新 edit
                                 # 取代，Google 会把 edit 删掉；重建 edit 后再传一次
@@ -306,8 +315,14 @@ class GoogleAdapter(StoreAdapter):
                                 last_err = StoreError(
                                     f"Google Play 上传失败: HTTP {resp.status}: {body[:300]}")
                                 if scb:
-                                    scb("Google edit 已失效（上传过久或被其他会话取代），重建 edit 后重新上传…")
+                                    scb(f"上传第 {attempt + 1} 次中断：edit 已被 Google 删除"
+                                        f"（已传 {sent_mb:.1f}/{fs / 1024 / 1024:.1f}MB，"
+                                        f"耗时 {cost:.0f}s），重建 edit 后重传…")
                                 continue
+                            if scb:
+                                scb(f"上传失败：HTTP {resp.status}"
+                                    f"（已传 {sent_mb:.1f}/{fs / 1024 / 1024:.1f}MB，"
+                                    f"耗时 {cost:.0f}s）：{_short_err(body)}")
                             raise StoreError(
                                 f"Google Play 上传失败: HTTP {resp.status}: {body[:300]}")
                         uploaded = json.loads(content)
@@ -319,7 +334,14 @@ class GoogleAdapter(StoreAdapter):
                         raise
                     except Exception as e:
                         last_err = e
-                        print(f"Google Play 上传第 {attempt + 1} 次失败: {e}", file=sys.stderr)
+                        sent_mb = getattr(pf, "_sent", 0) / 1024 / 1024
+                        cost = time.monotonic() - t0
+                        print(f"Google Play 上传第 {attempt + 1} 次失败"
+                              f"（已传 {sent_mb:.1f}/{fs / 1024 / 1024:.1f}MB，{cost:.0f}s）: {e}",
+                              file=sys.stderr)
+                        if scb:
+                            scb(f"上传第 {attempt + 1} 次失败（已传 {sent_mb:.1f}/"
+                                f"{fs / 1024 / 1024:.1f}MB，耗时 {cost:.0f}s）：{_short_err(e)}")
                         if attempt < 2:
                             time.sleep(2 ** attempt)
                     finally:
