@@ -309,6 +309,9 @@ class VivoAdapter(StoreAdapter):
         # 审核状态文字（标准化）
         note = ""
         report_url = ""
+        # 待发布版本单独成行（与已上架版本区分），定时时间也放这一行
+        pending_names = [str(version)] if version and state == AuditState.PENDING else []
+        pending_release_time = ""
         if state == AuditState.REJECTED:
             reason = _ReviewReason(str(data.get("unPassReason") or ""))
             note = f"{version} 审核未通过".strip()
@@ -317,10 +320,9 @@ class VivoAdapter(StoreAdapter):
                 note += f"。{details}"
             report_url = reason.report_url
         elif state == AuditState.PENDING:
+            note = f"{version} 审核通过" if version else "审核通过"
             if online_type == 2 and sche_val:
-                note = f"待发布（定时 {short_schedule(sche_val)}）"
-            else:
-                note = f"{version} 审核通过"
+                pending_release_time = short_schedule(sche_val)
         elif state == AuditState.REVIEWING:
             note = "审核中"
         elif state == AuditState.PUBLISHED:
@@ -335,6 +337,8 @@ class VivoAdapter(StoreAdapter):
                            live_version_codes=[int(vcode)] if str(vcode).isdigit() and state == AuditState.PUBLISHED else [],
                            reviewing_version_names=reviewing_names,
                            draft_version_names=draft_names,
+                           pending_version_names=pending_names,
+                           pending_release_time=pending_release_time,
                            audit_note=note,
                            review_report_url=report_url,
                            review_message="；".join(msgs),

@@ -27,6 +27,38 @@ from ..upload_progress import ProgressFile, make_multipart_monitor
 _DOMAIN = "https://connect-api.cloud.huawei.com"
 
 
+def _agc_time_utc8(text: Any):
+    """AGC 返回的时间换算成北京时间（UTC+8），解析失败返回 None。
+
+    文档（v3 app-info）：releaseTime / updateTime 都是「UTC 时间格式：
+    yyyy-mm-dd hh:mm:ss」——即不带时区后缀，值本身是 UTC。直接当本地时间显示
+    会整体早 8 小时，所以展示前必须换算。
+    """
+    import datetime as _dt
+    s = str(text or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            dt = _dt.datetime.strptime(s, fmt).replace(tzinfo=_dt.timezone.utc)
+            return dt.astimezone(_dt.timezone(_dt.timedelta(hours=8)))
+        except ValueError:
+            continue
+    return None
+
+
+def _agc_pending_time(release_time: Any) -> str:
+    """从 AGC 的 releaseTime 里取「定时上架时间」（北京时间 MM-DD HH:MM）。
+
+    只有换算后仍在未来时才当定时时间用；过去的时间说明它是线上版本的上架时间，
+    不是本次预约时间，返回空串（AGC 没有接口返回待上架版本的预约时间）。
+    """
+    import datetime as _dt
+    local = _agc_time_utc8(release_time)
+    if local is not None and local > _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))):
+        # 复用 short_schedule：跨年会自动带上年份（2027-01-01 15:52）
+        return short_schedule(local.strftime("%Y-%m-%d %H:%M"))
+    return ""
+
+
 class HuaweiAdapter(StoreAdapter):
     platform = Platform.HUAWEI
     display_name = "华为 AppGallery"
@@ -300,6 +332,8 @@ class HuaweiAdapter(StoreAdapter):
         # 待上架(3)/拒绝(1,8)的版本由 audit_note 文字表达（不再误标"审核中"），草稿(7)进 draft
         reviewing_names = []
         draft_names = []
+        pending_names: List[str] = []
+        pending_time = ""
         if curr_version and curr_version != live_version:
             if release_state in (4, 5, 12):
                 reviewing_names = [str(curr_version)]
@@ -312,12 +346,11 @@ class HuaweiAdapter(StoreAdapter):
         elif release_state in (1, 8):
             note = f"{curr_version} 审核未通过" if curr_version else "审核未通过"
         elif release_state == 3:
-            # 待上架：app-info 带 releaseTime（定时上架时间）时展示定时时间
-            release_time = ai.get("releaseTime") or ""
-            if release_time:
-                note = f"待发布（定时 {short_schedule(release_time)}）"
-            else:
-                note = f"{curr_version} 审核通过" if curr_version else "审核通过"
+            # 待上架/预约上架：待发布版本单独成行；releaseTime 只有在换算后仍是未来
+            # 时间时才算本次定时时间（详见 _agc_pending_time），不能拿线上版本的上架时间冒充
+            note = f"{curr_version} 审核通过" if curr_version else "审核通过"
+            pending_names = [str(curr_version)] if curr_version else []
+            pending_time = _agc_pending_time(ai.get("releaseTime"))
         elif release_state == 0:
             note = ""  # 已上架由徽章/已上架版本行表达，不进审核状态
         return StoreStatus(
@@ -325,6 +358,8 @@ class HuaweiAdapter(StoreAdapter):
             live_version_names=live_names, live_version_codes=live_codes,
             reviewing_version_names=reviewing_names,
             draft_version_names=draft_names,
+            pending_version_names=pending_names,
+            pending_release_time=pending_time,
             audit_note=note,
             review_message=f"releaseState={release_state}",
             raw=dd, checked_at=utcnow_iso(),
@@ -355,6 +390,8 @@ class HuaweiAdapter(StoreAdapter):
         # 同 _query_android：仅真正"审核中"才进 reviewing，草稿进 draft，其余由 note 表达
         reviewing_names = []
         draft_names = []
+        pending_names: List[str] = []
+        pending_time = ""
         if curr_version and curr_version != live_version:
             if release_state in (4, 5, 12):
                 reviewing_names = [str(curr_version)]
@@ -366,12 +403,11 @@ class HuaweiAdapter(StoreAdapter):
         elif release_state in (1, 8):
             note = f"{curr_version} 审核未通过" if curr_version else "审核未通过"
         elif release_state == 3:
-            # 待上架：app-info 带 releaseTime（定时上架时间）时展示定时时间
-            release_time = ai.get("releaseTime") or ""
-            if release_time:
-                note = f"待发布（定时 {short_schedule(release_time)}）"
-            else:
-                note = f"{curr_version} 审核通过" if curr_version else "审核通过"
+            # 待上架/预约上架：待发布版本单独成行；releaseTime 只有在换算后仍是未来
+            # 时间时才算本次定时时间（详见 _agc_pending_time），不能拿线上版本的上架时间冒充
+            note = f"{curr_version} 审核通过" if curr_version else "审核通过"
+            pending_names = [str(curr_version)] if curr_version else []
+            pending_time = _agc_pending_time(ai.get("releaseTime"))
         elif release_state == 0:
             note = ""  # 已上架由徽章/已上架版本行表达，不进审核状态
         return StoreStatus(
@@ -379,6 +415,8 @@ class HuaweiAdapter(StoreAdapter):
             live_version_names=live_names, live_version_codes=codes,
             reviewing_version_names=reviewing_names,
             draft_version_names=draft_names,
+            pending_version_names=pending_names,
+            pending_release_time=pending_time,
             audit_note=note,
             review_message=f"releaseState={release_state}",
             raw=dd, checked_at=utcnow_iso(),
@@ -661,21 +699,30 @@ class HuaweiAdapter(StoreAdapter):
           changeType=2  指定时间上架改为审核通过立即上架
           changeType=3  变更定时上架时间（releaseTime 必填）
         releaseType 目前仅支持 1=全网。
+
+        HarmonyOS 应用也走同一个 v2 接口（该接口在「AppGallery Connect（HarmonyOS 5
+        及以上）> Publishing API参考」里同样登记，AGC 只为 Harmony 提供了这一条
+        「改上架时间」的接口，没有 v3 版本）；区别只是 appId 要取 Harmony 应用自己的
+        ID（凭证里的 app_id），不能用 Android 的 v2 appid-list 去反查。
         """
         pkg = package_name
         cred = self._cred_for(pkg)
-        if cred.get("app_kind", "android") == "harmony":
-            raise StoreError("华为 Harmony 应用请在 AGC 控制台操作立即上架")
+        is_harmony = cred.get("app_kind", "android") == "harmony"
 
-        d = self._get("/api/publish/v2/appid-list", {"packageName": pkg}, pkg)
-        appids = d.get("appids") or []
-        app_id = None
-        for a in appids:
-            if a.get("value"):
-                app_id = a["value"]
-                break
-        if not app_id:
-            raise StoreError(f"华为未找到 {pkg} 的 appId")
+        if is_harmony:
+            app_id = str(cred.get("app_id") or "").strip()
+            if not app_id:
+                raise StoreError(f"华为凭证 apps[{pkg}] 缺少 app_id（HarmonyOS 立即上架必填）")
+        else:
+            d = self._get("/api/publish/v2/appid-list", {"packageName": pkg}, pkg)
+            appids = d.get("appids") or []
+            app_id = None
+            for a in appids:
+                if a.get("value"):
+                    app_id = a["value"]
+                    break
+            if not app_id:
+                raise StoreError(f"华为未找到 {pkg} 的 appId")
 
         import datetime as _dt
         # releaseTime 用北京时间(+0800)，显式指定时区，不依赖本地时区

@@ -107,7 +107,11 @@ class StoreStatus:
     live_version_codes: List[int] = field(default_factory=list)
     live_version_names: List[str] = field(default_factory=list)
     draft_version_names: List[str] = field(default_factory=list)  # 草稿/未送审
-    reviewing_version_names: List[str] = field(default_factory=list)  # 审核中/审核通过未发布版本
+    reviewing_version_names: List[str] = field(default_factory=list)  # 审核中
+    # 待发布：审核通过但还没上线的版本（定时未到 / 待开发者发布）。单独成行，
+    # 避免把「已上架版本」和「待发布版本」混在 audit_note 里说反。
+    pending_version_names: List[str] = field(default_factory=list)
+    pending_release_time: str = ""  # 待发布版本的定时上架时间「MM-DD HH:MM」；平台接口不返回时留空
     beta_version_names: List[str] = field(default_factory=list)  # Google beta 轨道
     alpha_version_names: List[str] = field(default_factory=list)  # Google alpha 轨道
     internal_version_names: List[str] = field(default_factory=list)  # Google internal 轨道
@@ -129,6 +133,10 @@ class StoreStatus:
             base += f" | 草稿未送审: {', '.join(self.draft_version_names)}"
         if self.reviewing_version_names:
             base += f" | 审核中: {', '.join(self.reviewing_version_names)}"
+        if self.pending_version_names:
+            base += f" | 待发布: {', '.join(self.pending_version_names)}"
+            if self.pending_release_time:
+                base += f"（定时 {self.pending_release_time}）"
         if self.review_message:
             base += f" | {self.review_message}"
         return base
@@ -139,14 +147,15 @@ def utcnow_iso() -> str:
 
 
 # 「2026-10-15 09:34:00」/「2026-10-15T09:34」/「2026-10-15T09:34:00+0800」
-_SCHEDULE_RE = re.compile(r"^\d{4}-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})")
+_SCHEDULE_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})")
 
 
 def short_schedule(value) -> str:
     """定时时间缩写：'2026-10-15 09:34:00' / '2026-10-15T09:34' / 时间戳 → '10-15 09:34'。
 
-    用于「待发布（定时 10-15 09:00）」样式的时间部分；
-    时间戳按东八区换算，无法识别的格式原样返回。
+    用于「待发布（定时 10-15 09:00）」样式的时间部分；时间戳按东八区换算，
+    无法识别的格式原样返回。跨年时带上年份（如「2027-01-01 15:52」），
+    避免「01-01」看不出是哪一年。
     """
     if value is None:
         return ""
@@ -155,13 +164,18 @@ def short_schedule(value) -> str:
         return ""
     m = _SCHEDULE_RE.match(s)
     if m:
-        return f"{int(m[1]):02d}-{int(m[2]):02d} {int(m[3]):02d}:{m[4]}"
+        year, mon, day, hh, mm = (int(x) for x in m.groups())
+        if year != datetime.now(timezone(timedelta(hours=8))).year:
+            return f"{year}-{mon:02d}-{day:02d} {hh:02d}:{mm:02d}"
+        return f"{mon:02d}-{day:02d} {hh:02d}:{mm:02d}"
     if s.isdigit():  # 毫秒/秒级时间戳 → 东八区
         try:
             ts = int(s)
             if ts > 10 ** 12:
                 ts /= 1000
             dt = datetime.fromtimestamp(ts, tz=timezone(timedelta(hours=8)))
+            if dt.year != datetime.now(timezone(timedelta(hours=8))).year:
+                return dt.strftime("%Y-%m-%d %H:%M")
             return dt.strftime("%m-%d %H:%M")
         except (ValueError, OSError, OverflowError):
             pass

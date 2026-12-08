@@ -516,6 +516,25 @@ Apple 状态说明：应用配置了 API 密钥且 `apps` 里是数字 App ID �
 `appStoreVersionReleaseRequests` 让该版本立即上架；`PENDING_APPLE_RELEASE` 由苹果自动发布，
 不显示按钮。
 
+华为状态说明：`huawei_android` / `huawei_harmony` 卡片在 `state=pending`（releaseState=3，
+待上架/预约上架）时会出现 **「立即上线」** 按钮（仅 admin），点击后调用
+`POST /api/release-now`（`platform=huawei` 或 `huawei_harmony`），后端走
+`PUT /api/publish/v2/on-shelf-time`（`changeType=2`）把预约上架改成审核通过立即上架；
+HarmonyOS 用凭证里的 `app_id`（不走 Android 的 `appid-list`）。
+
+**待发布版本单独成行**：状态卡与分享图都有「待发布」行，显示审核通过但还没上线的
+那个版本（如鸿蒙 `已上架 2.2.1 / 待发布 2.3.0`），不再把已上架版本的上架时间当成
+「定时」时间塞进审核备注。各平台同款问题一并改了（华为 Android/鸿蒙、荣耀、OPPO、
+vivo、腾讯应用宝、Apple）；`StoreStatus.pending_version_names` /
+`pending_release_time` 为对应字段，`/api/status` 原样返回。
+
+**定时时间只显示拿得到的**：AGC `app-info.releaseTime` 文档写的是「上架时间」，返回
+**不带时区的 UTC**（`yyyy-mm-dd hh:mm:ss`）；实测它等于当前已上架版本的上架时间，
+**不是**待上架版本的预约时间（AGC 公开接口没有返回预约时间的地方）。所以华为只有
+换算后仍是未来时间时才显示定时时间，否则「待发布」行只有版本号——真实预约时间
+（如 2027-01-01 15:52）只能在 AGC 控制台看。荣耀/OPPO/vivo/应用宝的定时字段本身
+就是预约时间，会显示成「2.3.0（定时 01-01 15:52）」；跨年时自动带年份。
+
 ### 发布
 
 ```http

@@ -128,6 +128,8 @@ def _build_rows(statuses: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         names = x.get("live_version_names") or []
         live = ", ".join(names or [str(c) for c in (x.get("live_version_codes") or [])])
         rev = ", ".join(x.get("reviewing_version_names") or [])
+        pend = ", ".join(x.get("pending_version_names") or [])
+        pend_time = str(x.get("pending_release_time") or "").strip()
         draft = ", ".join(x.get("draft_version_names") or [])
         note = str(x.get("audit_note") or "").strip()
         state = str(x.get("state") or "unknown")
@@ -143,9 +145,14 @@ def _build_rows(statuses: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             elif "等待审核" in note:
                 rev_label = "等待审核"
             lines.append((rev_label, rev))
+        if pend:
+            # 待发布 = 审核通过但还没上线的版本（定时未到 / 待开发者发布），
+            # 单独一行，不要拿已上架版本的时间或版本号冒充
+            lines.append(("待发布", pend + (f"（定时 {pend_time}）" if pend_time else "")))
         if draft:
             lines.append(("草稿", draft))
-        if note and note != STATE_LABELS.get(state):
+        # 待发布行已经把版本号/定时时间说清楚时，「审核通过」这类备注不再重复
+        if note and note != STATE_LABELS.get(state) and not (pend and note in ("审核通过", "审核通过，待发布")):
             # 备注里提到的版本号若已在上面几行列过（如华为备注「6.19.2 审核中（Android）」
             # 与「审核中 6.19.2（Android）」重复），就不再重复显示；
             # 而「production:审核通过，待上架」这类不带版本号的备注属于额外信息，保留

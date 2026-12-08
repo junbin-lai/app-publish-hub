@@ -322,6 +322,9 @@ class QQAdapter(StoreAdapter):
         )
         live_names = [vname] if show_live else []
         live_codes = [vcode_i] if (vcode_i and show_live) else []
+        # 待发布版本单独成行（线上仍是老版本时，别把老版本当成本次待发布版本）
+        pending_names: List[str] = []
+        pending_release_time = ""
 
         # 定时发布推断：审核通过(3)但线上版本号仍小于本地最近提审版本号
         # → 定时时间未到、版本未上线。仅 audit==3 时推断（撤销(8)/查询失败不猜）。
@@ -329,7 +332,9 @@ class QQAdapter(StoreAdapter):
                 and local_release.get("online_time") and vcode_i):
             if local_vc > vcode_i:
                 state = AuditState.PENDING
-                note = f"待发布（定时 {short_schedule(local_release['online_time'])}）"
+                note = f"{local_release.get('version_name') or local_vc} 审核通过"
+                pending_names = [str(local_release.get("version_name") or local_vc)]
+                pending_release_time = short_schedule(local_release["online_time"])
                 # 已上架版本仍是线上老版本（上面已按 PUBLISHED 算好，保留展示）
 
         return StoreStatus(
@@ -337,6 +342,8 @@ class QQAdapter(StoreAdapter):
             live_version_names=live_names,
             live_version_codes=live_codes,
             reviewing_version_names=reviewing_names,
+            pending_version_names=pending_names,
+            pending_release_time=pending_release_time,
             audit_note=note,
             review_message=review_msg,
             checked_at=utcnow_iso(),

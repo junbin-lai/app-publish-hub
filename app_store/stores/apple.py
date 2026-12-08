@@ -337,6 +337,8 @@ class AppleAdapter(StoreAdapter):
             live_version_names=live,
             reviewing_version_names=[v for v, _ in review],
             draft_version_names=draft,
+            # 待发布（审核通过未上线）的版本单独成行，别和已上架版本混在一句备注里
+            pending_version_names=[v for v, _ in pending],
             audit_note=note,
             # 只有「审核通过、待开发者发布」可以手动一键上线；
             # PENDING_APPLE_RELEASE 由苹果自动发布，PROCESSING_FOR_APP_STORE 正在处理，均无操作。

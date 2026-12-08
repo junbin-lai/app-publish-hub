@@ -1208,6 +1208,8 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
                     "live_version_names": s.live_version_names,
                     "draft_version_names": s.draft_version_names,
                     "reviewing_version_names": s.reviewing_version_names,
+                    "pending_version_names": list(getattr(s, "pending_version_names", [])),
+                    "pending_release_time": getattr(s, "pending_release_time", ""),
                     "beta_version_names": list(getattr(s, "beta_version_names", [])),
                     "alpha_version_names": list(getattr(s, "alpha_version_names", [])),
                     "internal_version_names": list(getattr(s, "internal_version_names", [])),
@@ -2139,7 +2141,7 @@ class Handler(BaseHTTPRequestHandler):
     def _api_release_now(self, body: Dict[str, Any]):
         """审核通过待上架的版本改为立即上架 / 立即发布。
 
-        华为：on-shelf-time changeType=2（原定时时间作废）；
+        华为（含鸿蒙）：on-shelf-time changeType=2（原定时时间作废）；
         Google：production 轨道分阶段发布改为 100% 全量；
         Apple：PENDING_DEVELOPER_RELEASE 的版本创建 release request 立即上架。
         其余平台适配器 release_now 默认抛 StoreError，前端不会展示按钮。
@@ -2154,13 +2156,25 @@ class Handler(BaseHTTPRequestHandler):
             raise StoreError(f"应用 {app_id} 尚未配置 package_name")
         platform = (body.get("platform") or "").lower()
         if not platform:
-            raise StoreError("缺少 platform（如 huawei / google）")
+            raise StoreError("缺少 platform（如 huawei / huawei_harmony / google）")
+        # 华为鸿蒙是华为卡片拆出来的子平台：适配器与凭证都走 huawei，
+        # 包名换成 catalog 里的 huawei_harmony_package（与 Android 包名不同）
+        if platform == "huawei_harmony":
+            package = str(app.get("huawei_harmony_package") or "").strip()
+            if not package:
+                raise StoreError(f"应用 {app_id} 未配置 huawei_harmony_package")
+        # 前端按钮传的是卡片自己的 platform（huawei / huawei_android / huawei_harmony），
+        # 三者都是同一个华为适配器和同一套凭证
+        adapter_platform = ("huawei" if platform in ("huawei", "huawei_android", "huawei_harmony")
+                            else platform)
         creds = load_credentials(self.credentials_path)
-        if platform not in creds:
-            raise StoreError(f"未配置 {platform} 凭证")
-        adapter = get_adapter(platform, creds)
+        if adapter_platform not in creds:
+            raise StoreError(f"未配置 {adapter_platform} 凭证")
+        adapter = get_adapter(adapter_platform, creds)
         # 审计记录真实执行结果（鉴权层不预记，避免操作实际失败时审计仍显示成功）
-        action = {"huawei": "华为立即上线", "google": "Google 全量发布",
+        action = {"huawei": "华为立即上线", "huawei_android": "华为立即上线",
+                  "huawei_harmony": "华为鸿蒙立即上线",
+                  "google": "Google 全量发布",
                   "apple": "Apple 立即发布"}.get(platform, "立即上线")
         try:
             result = adapter.release_now(package)

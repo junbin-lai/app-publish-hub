@@ -81,10 +81,14 @@
 | 接口 | `appid-list` / `app-info` / `upload-url`(authCode) / multipart 直传 / `app-file-info`(fileType=5 绑定) / `app-info`(newFeatures) / `app-submit` |
 | Harmony | ✅ v3 `version/brief-info/list` 拉取 AGC 已上传构建 / `app-info` 核对当前版本 / `app-submit` 提审（全网 `releaseType=1`、`releasePhase=0`；带 `releaseTime` 即定时上架） |
 | 凭证 | `client_id`（19 位 **API 客户端 project_client_id**）/ `client_secret` / `app_id`；Harmony 包名条目需加 `app_kind: "harmony"` |
-| 定时 | ✅ `releaseTime`（UTC："yyyy-MM-ddTHH:mm:ssZZ"） |
+| 定时 | ✅ `releaseTime`（提交用 "yyyy-MM-ddTHH:mm:ssZZ"，如 `2026-12-16T10:00:00+0800`；**接口返回的 releaseTime/updateTime 是不带时区的 UTC**） |
+| 立即上架 | ✅ `PUT /api/publish/v2/on-shelf-time`（`changeType=2`，Android 与 HarmonyOS 共用，Harmony 传自己的 appId）；除该接口外 AGC 没有 v3 版本 |
 
 **关键坑（必读）**：
 - 必须使用 AGC 控制台 → 用户与访问 → API 凭证 创建的 **project_client_id 类型** API 客户端（19 位 client_id + 64 位 secret）
 - 「常规」页的 OAuth2.0 client_id（= App ID）不能调发布 API（一律 403）
 - 一个 API client 属于一个项目，只能管理该项目下应用；华为/荣耀/小米等**不同应用可各自建 client**
 - 发布绑定文件用 fileType=5（APK）；上传地址接口为 `upload-url`（非 `for-obs`），返回 uploadUrl+authCode 后 multipart 直传
+- `app-info.releaseTime` 是**当前已上架版本的上架时间**（文档：「应用存在上架版本时才有值」），不是待上架版本的预约时间；
+  带 `versionId` 查待上架版本返回的也是同一个值。公开接口里没有任何地方能读到预约上架时间，
+  看板因此只在它换算成北京时间后仍是未来时间时才当定时时间展示，否则「待发布」行只显示版本号

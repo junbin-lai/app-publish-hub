@@ -315,11 +315,13 @@ class OPPOAdapter(StoreAdapter):
         # 审核状态文字（标准化；待发布已由右上角徽章表达，此处不带"待发布"字样）
         note = ""
         online_i = _to_int(online_type)
+        # 待发布版本单独成行（与已上架版本区分），定时时间也放这一行
+        pending_names = [str(version)] if version and state == AuditState.PENDING else []
+        pending_release_time = ""
         if state == AuditState.PENDING:
+            note = f"{version} 审核通过" if version else "审核通过"
             if online_i == 2 and sche_time:
-                note = f"待发布（定时 {short_schedule(sche_time)}）"
-            else:
-                note = f"{version} 审核通过"
+                pending_release_time = short_schedule(sche_time)
         elif state == AuditState.REVIEWING:
             note = "审核中"
         elif state == AuditState.REJECTED:
@@ -343,6 +345,8 @@ class OPPOAdapter(StoreAdapter):
                            live_version_codes=live_codes,
                            reviewing_version_names=reviewing_names,
                            draft_version_names=draft_names,
+                           pending_version_names=pending_names,
+                           pending_release_time=pending_release_time,
                            audit_note=note,
                            review_message=review_msg,
                            raw=payload, checked_at=utcnow_iso())

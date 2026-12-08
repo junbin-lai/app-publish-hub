@@ -432,12 +432,14 @@ class HonorAdapter(StoreAdapter):
 
         # 审核状态文字（标准化，剥离 HTML）
         note = ""
+        # 待发布版本单独成行（与已上架版本区分），定时时间也放这一行
+        pending_names = [str(version)] if version and state == AuditState.PENDING else []
+        pending_release_time = ""
         if state == AuditState.PENDING:
+            note = f"{version} 审核通过" if version else "审核通过"
             if release_time:
                 # "2026-09-14T13:00:00+0800" → "09-14 13:00"
-                note = f"待发布（定时 {short_schedule(release_time)}）"
-            else:
-                note = f"{version} 审核通过"
+                pending_release_time = short_schedule(release_time)
         elif state == AuditState.REVIEWING:
             note = "审核中"
         elif state == AuditState.REJECTED:
@@ -464,6 +466,8 @@ class HonorAdapter(StoreAdapter):
             live_version_codes=[int(vcode)] if str(vcode).isdigit() and state == AuditState.PUBLISHED else [],
             reviewing_version_names=reviewing_names,
             draft_version_names=draft_names,
+            pending_version_names=pending_names,
+            pending_release_time=pending_release_time,
             audit_note=note,
             review_message="；".join(msgs),
             raw=d, checked_at=utcnow_iso(),
