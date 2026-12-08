@@ -904,6 +904,12 @@ class AppleAdapter(StoreAdapter):
     _RELEASE_TYPES = {"MANUAL": "手动（审核通过后待开发者发布）", "AUTOMATIC": "自动（审核通过后立即上线）",
                       "SCHEDULED": "定时（审核通过后到点上线）"}
 
+    # App Store Connect 的 releaseType 枚举只有 MANUAL / AFTER_APPROVAL / SCHEDULED，
+    # 「审核通过后自动上线」在接口里叫 AFTER_APPROVAL。传 AUTOMATIC 会被拒：
+    # 409 ENTITY_ERROR.ATTRIBUTE.TYPE 'AUTOMATIC' 不是属性 'releaseType' 的有效值。
+    # 看板内部（前端下拉、配置、通知）继续沿用 AUTOMATIC，只在发请求时翻译成接口值。
+    _API_RELEASE_TYPES = {"MANUAL": "MANUAL", "AUTOMATIC": "AFTER_APPROVAL", "SCHEDULED": "SCHEDULED"}
+
     @staticmethod
     def _earliest_release_date(raw: Any) -> str:
         """把 online_time（'YYYY-MM-DDTHH:MM' 本地时间，或秒/毫秒时间戳）转成 App Store Connect
@@ -919,11 +925,14 @@ class AppleAdapter(StoreAdapter):
         return dt.astimezone().isoformat(timespec="seconds")
 
     def _set_release_type(self, version_id: str, release: Release, step_cb=None) -> None:
-        """写 App Store 版本的发布方式：MANUAL 手动 / AUTOMATIC 自动 / SCHEDULED 定时。"""
+        """写 App Store 版本的发布方式：MANUAL 手动 / AUTOMATIC 自动 / SCHEDULED 定时。
+
+        注意下发值：接口用 AFTER_APPROVAL 表示「审核通过后自动上线」，不是 AUTOMATIC。
+        """
         rt = str((release.metadata or {}).get("apple_release_type") or "").upper()
         if rt not in self._RELEASE_TYPES:
             raise StoreError(f"Apple 发布方式无效: {rt or '（空）'}，可选 {' / '.join(self._RELEASE_TYPES)}")
-        attrs: Dict[str, Any] = {"releaseType": rt}
+        attrs: Dict[str, Any] = {"releaseType": self._API_RELEASE_TYPES[rt]}
         if rt == "SCHEDULED":
             ot = (release.metadata or {}).get("online_time")
             if not ot:

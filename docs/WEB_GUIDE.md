@@ -389,11 +389,13 @@ Harmony 的正式包由开发同学先上传到 AGC「软件包管理」，App�
 - 提交时：创建/复用 `appStoreVersions` → 写发布方式 → 关联所选 build → 写入三语言更新说明 → `reviewSubmissions` 提交审核（`PATCH submitted=true` 真正进入审核队列）；本地化必填字段自动从最近历史版本继承（跨语言兜底）
 - **Apple 发布方式**（在「App提审」卡片里，**勾选 Apple 平台后才显示**，和轨道 / Google 发布方式同款；三选一，提交时通过 `PATCH appStoreVersions` 的 `releaseType` 写入，不再沿用上一版在 App Store Connect 的设置）：
 
-  | 选项 | releaseType | 效果 |
+  | 选项 | 看板值 → 接口 `releaseType` | 效果 |
   |---|---|---|
-  | 跟随「定时上线」时间（默认） | 选了时间 → `SCHEDULED` + `earliestReleaseDate`；没选 → `AUTOMATIC` | 与其他平台同一时间上线 |
-  | 立即上线 | `AUTOMATIC` | 忽略「定时上线」时间，审核通过后立即上线 |
+  | 跟随「定时上线」时间（默认） | 选了时间 → `SCHEDULED` + `earliestReleaseDate`；没选 → `AFTER_APPROVAL` | 与其他平台同一时间上线 |
+  | 立即上线 | `AFTER_APPROVAL` | 忽略「定时上线」时间，审核通过后立即上线 |
   | 手动发布 | `MANUAL` | 审核通过后停在「待开发者发布」，需在 App Store Connect 手动点发布（状态卡显示「审核通过，待发布」） |
+
+  > `releaseType` 的合法值只有 `MANUAL` / `AFTER_APPROVAL` / `SCHEDULED`。「审核通过后自动上线」在接口里叫 **`AFTER_APPROVAL`**；看板内部/接口参数里仍写作 `AUTOMATIC`，提交时由适配器翻译，直接写 `AUTOMATIC` 会被苹果拒（409 `ENTITY_ERROR.ATTRIBUTE.TYPE`）。
 
   确认弹窗里仅当 Apple 行为与其他平台不同（立即上线且选了定时时间 / 手动发布）时才列出「Apple 发布方式」一行。
 - 一个平台都不勾时默认发全部已配平台；选了苹果构建则 Apple 一并提交，也可显式勾选 Apple
@@ -542,7 +544,7 @@ Content-Type: application/json
 - `release_notes_l10n`：多语言更新说明，键用 `zh-CN` / `zh-TW` / `en-US`，提交时自动映射（Google `zh-TW`，Apple `zh-Hant`）
 - `harmony_version`：华为 Harmony 要提审的 AGC 已上传版本（取自 `/api/harmony/versions`）；不传则华为只发 Android 包
 - `apple_build`：苹果要提审的 TestFlight 构建（取自 `/api/apple/builds`，`{build_id, version_name, build_number}`）；不传则按 `version_name` 自动匹配构建
-- `apple_release_type`：Apple 发布方式，`AUTOMATIC`（默认，审核通过立即上线）/ `SCHEDULED`（定时，需同时传 `online_time`）/ `MANUAL`（审核通过后手动发布）；不传时沿用上一版在 App Store Connect 的设置
+- `apple_release_type`：Apple 发布方式，`AUTOMATIC`（默认，审核通过立即上线，下发接口时翻译为 `AFTER_APPROVAL`）/ `SCHEDULED`（定时，需同时传 `online_time`）/ `MANUAL`（审核通过后手动发布）；不传时沿用上一版在 App Store Connect 的设置
 - `online_time`：ISO 格式时间（`YYYY-MM-DDTHH:MM`），留空=立即
 - 需要 `publisher` / `owner` 角色，且账号必须持有该 `app_id` 的授权；越权调用会记审计并触发飞书安全告警
 - 同一应用已有运行中任务时返回 400，错误信息里带上现有任务 id / 操作者 / 开始时间；不同应用可同时发布
