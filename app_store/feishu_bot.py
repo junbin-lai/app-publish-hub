@@ -241,8 +241,7 @@ def _show_board_button() -> bool:
     return bool(fs.get("show_board_button", True))
 
 
-def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "",
-                       *, oppo_status: str = "") -> Dict[str, Any]:
+def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "") -> Dict[str, Any]:
     """发布结束通知卡片（interactive card JSON）。"""
     status = task.get("status")
     # 组合版本标签（安卓 v… + 鸿蒙 v… + iOS v…，按实际发布内容拼装）；
@@ -294,8 +293,6 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "",
             tails.append("明细较长已省略，完整内容见 App发布中枢 · 发布历史")
         more = ("\n" + "\n".join(tails)) if tails else ""
         elements.append({"tag": "div", "text": {"tag": "lark_md", "content": f"**失败明细**\n{lines}{more}"}})
-    if oppo_status:
-        elements.append({"tag": "div", "text": {"tag": "lark_md", "content": f"**OPPO** · {oppo_status}"}})
     if image_key:
         elements.append({
             "tag": "img",
@@ -1058,11 +1055,11 @@ def notify_publish_finished(task: Dict[str, Any], app_name: str) -> str:
                 statuses, _ = query(task.get("app_id"))
             except Exception as e:
                 _log(f"通知状态查询失败: {e}")
-        oppo_status = ""
-        if scenario in ("all_success", "partial_success") and any(
+        if query and scenario in ("all_success", "partial_success") and any(
             r.get("ok") and r.get("platform") == "oppo" for r in (task.get("results") or [])
         ):
-            oppo_status = _wait_for_oppo_status(query, task, statuses) if query else _OPPO_STATUS_UNCONFIRMED
+            # 保留回查以更新分享图，但不再单独显示 OPPO 状态文字。
+            _wait_for_oppo_status(query, task, statuses)
         if statuses:
             try:
                 from .share_image import render_status_image
@@ -1078,7 +1075,7 @@ def notify_publish_finished(task: Dict[str, Any], app_name: str) -> str:
                     image_key = upload_image(app_id_key, app_secret, png)
             except Exception as e:
                 _log(f"通知分享图生成失败（不影响卡片发送）: {e}")
-        card = build_publish_card(task, app_name, image_key, oppo_status=oppo_status)
+        card = build_publish_card(task, app_name, image_key)
         card_json = json.dumps(card, ensure_ascii=False)
         sent, failed = [], []
         for cid in chat_ids:
