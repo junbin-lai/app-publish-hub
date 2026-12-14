@@ -325,7 +325,7 @@ if(cb)cb(run)}).catch(function(){if(cb)cb([])})}
 function appName(id){var a=(ST.apps||[]).find(function(z){return z.id===id});return a?a.name:id}
 function finLabel(t){if(!t)return "未知";if(t.status==="killed")return "已停止";var isOk=t.status==="done"&&!((t.errors||[]).length)&&!((t.results||[]).some(function(v){return !v.ok}));return isOk?"成功":"有错误"}
 function renderSb(){var h="";(ST.cats||[]).forEach(function(c){h+='<div class=cat-title>'+esc(c.name)+"</div>";(ST.apps||[]).filter(function(a){return a.category===c.name}).forEach(function(a){var act=ST.cur&&ST.cur.id===a.id?"active":"";var run=ST.RUNNING[a.id];var dot=run?'<span class="dot run"></span>':(a.package_name?'<span class=dot style=background:var(--ok)></span>':'<span class=dot style=background:var(--warn)></span>');var badge=run?'<span class="runbadge" title="发布进行中：v'+esc(run.version_name||"?")+'">运行中</span>':'';h+='<div class="app-item '+act+'" role="button" tabindex="0" aria-current="'+(act?"true":"false")+'" data-id="'+esc(a.id)+'" onclick="sa(this.dataset.id)">'+dot+'<span>'+esc(a.name)+"</span>"+badge+"</div>"})});$("sb").innerHTML=h}
-function sa(id){dlog("sa: 切换应用 → "+id+"（原应用="+(ST.cur&&ST.cur.id||"无")+"）");ST.cur=(ST.apps||[]).find(function(a){return a.id===id})||null;ST.statuses=null;ST.GB=null;ST.GBSEL=null;var _sb=$("shareBtn");if(_sb)_sb.classList.add("hide");var _sg=$("sg");if(_sg)_sg.innerHTML="";var _ss=$("sgSection");if(_ss)_ss.style.display="none";renderSb();renderMain();renderHistory(appHistory(5));
+function sa(id){resetStatusChecks();dlog("sa: 切换应用 → "+id+"（原应用="+(ST.cur&&ST.cur.id||"无")+"）");ST.cur=(ST.apps||[]).find(function(a){return a.id===id})||null;ST.statuses=null;ST.GB=null;ST.GBSEL=null;var _sb=$("shareBtn");if(_sb)_sb.classList.add("hide");var _sg=$("sg");if(_sg)_sg.innerHTML="";var _ss=$("sgSection");if(_ss)_ss.style.display="none";renderSb();renderMain();renderHistory(appHistory(5));
 // 切换应用后进度面板跟随当前应用：该应用有 running 任务就恢复显示，否则收起（其他应用的任务不受影响）
 resumePanel()}
 function resumePanel(){var c=ST.cur&&ST.cur.id;if(!c){dlog("resumePanel: 无当前应用 → 收起");stopPoll();return}
@@ -648,13 +648,78 @@ function stopPoll(){dlog("stopPoll: 收起面板（tid="+(ST.POLL||"无")+" app=
 function confirmStopTask(){var h='<div class="overlay" onclick="if(event.target===this)clh()"><div class="modal" style="text-align:center;--modal-min-w:340px"><p style="margin:var(--space-2) 0 var(--space-3);font-size:var(--font-title);font-weight:600">停止发布</p><p style="color:var(--mut);font-size:var(--font-body);margin-bottom:var(--space-5)">确定停止当前发布任务？未完成的上传将被放弃，已完成的平台保持现状，不会有新的提交。</p><div style="display:flex;gap:var(--space-2);justify-content:center"><button onclick="stopTask()" style="background:var(--err)">停止</button><button class="secondary" onclick="clh()">取消</button></div></div></div>';var d=document.createElement("div");d.innerHTML=h;document.body.appendChild(d.firstElementChild)}
 function stopTask(){clh();var tid=ST.POLL;if(!tid){toast("当前没有进行中的任务","err");return}
 lg("== 停止发布任务 ==");api("/api/tasks/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({task_id:tid})}).then(function(r){if(r&&r.ok){lg("已请求停止，正在中断各平台…","ok")}else{lg("停止失败: "+((r&&r.error)||"未知错误"),"err")}}).catch(function(){lg("停止请求发送失败","err")})}
-function ds(){var a=ST.cur;if(!a||!a.package_name){toast("请选择应用","err");return}
-lg("== 查询状态 "+a.name+" ==");busy(true);var _sb=$("shareBtn");if(_sb)_sb.classList.add("hide");var _ss=$("sgSection");if(_ss)_ss.style.display="";$("sg").innerHTML="<div class=muted>查询中…</div>";api("/api/status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:statusSelPlats()})}).then(function(r){renderStatusGrid(r.statuses||[],r.errors||[]);busy(false)}).catch(function(){ $("sg").innerHTML='<div class=muted>查询失败</div>';busy(false)})}
-function confirmReleaseNow(platform){platform=platform||"huawei";var titles={huawei:"华为立即上线",huawei_harmony:"华为鸿蒙立即上线",google:"Google 全量发布",apple:"Apple 立即发布"};var descs={huawei:"将审核通过的定时上架版本改为<b>立即上架</b>（原定时时间作废）。确认执行？",huawei_harmony:"将审核通过的预约上架版本改为<b>立即上架</b>（原定时时间作废）。确认执行？",google:"将分阶段发布（百万分之一比例）的版本改为<b>100% 全量发布</b>。确认执行？",apple:"将审核通过、待开发者发布的版本<b>立即发布</b>到 App Store。确认执行？"};var h='<div class="overlay" onclick="if(event.target===this)clh()"><div class="modal" style="text-align:center;--modal-min-w:340px"><p style="margin:var(--space-2) 0 var(--space-3);font-size:var(--font-title);font-weight:600">'+titles[platform]+'</p><p style="color:var(--mut);font-size:var(--font-body);margin-bottom:var(--space-5)">'+descs[platform]+'</p><div style="display:flex;gap:var(--space-2);justify-content:center"><button onclick=doReleaseNow("'+platform+'") style="background:var(--acc)">确认执行</button><button class=secondary onclick=clh()>取消</button></div></div></div>';var d=document.createElement("div");d.innerHTML=h;document.body.appendChild(d.firstElementChild)}
+// 每次切换应用或主动查询都使旧请求失效，避免迟到的结果覆盖新卡片。
+var statusGeneration=0, releaseChecks=new Map();
+function resetStatusChecks(){
+  statusGeneration++;
+  releaseChecks.forEach(function(check){clearTimeout(check.timer)});
+  releaseChecks.clear();
+}
+function ds(){
+  var a=ST.cur;if(!a||!a.package_name){toast("请选择应用","err");return}
+  resetStatusChecks();var generation=statusGeneration;
+  lg("== 查询状态 "+a.name+" ==");busy(true);$("shareBtn").classList.add("hide");
+  $("sgSection").style.display="";$("sg").innerHTML="<div class=muted>查询中…</div>";
+  api("/api/status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:statusSelPlats()})}).then(function(r){
+    if(generation!==statusGeneration)return;
+    if(!Array.isArray(r.statuses))throw new Error(r.error||"查询失败");
+    renderStatusGrid(r.statuses,r.errors||[]);
+  }).catch(function(err){if(generation===statusGeneration)$("sg").textContent="查询失败："+err.message}).finally(function(){busy(false)})
+}
+function canReleaseNow(x){
+  if(x.platform==="google")return !!x.google_release_now;
+  if(x.platform==="apple")return !!x.apple_release_now;
+  return ["huawei","huawei_android","huawei_harmony"].includes(x.platform)&&x.state==="pending";
+}
+function releaseControl(x){
+  var check=releaseChecks.get(x.platform);
+  if(check)return '<span role="status" class="muted">'+esc(check.message)+'</span>';
+  if(!isAdmin()||!canReleaseNow(x))return "";
+  var label=x.platform==="google"?"全量发布":x.platform==="apple"?"立即发布":"立即上线";
+  return '<button class=mini-btn style="white-space:nowrap" data-platform="'+esc(x.platform)+'" onclick="confirmReleaseNow(this.dataset.platform)">'+label+'</button>';
+}
+function watchRelease(appId,platform,label){
+  // 只重查状态，不重发发布请求。保留其他平台的查询结果和错误。
+  var delays=[0,3000,5000,10000,15000,30000],attempt=0;
+  var check={message:"发布请求已受理，正在同步…"};
+  releaseChecks.set(platform,check);
+  function redraw(){renderStatusGrid(ST.statuses,ST.statusErrors)}
+  function schedule(){check.timer=setTimeout(query,delays[attempt++])}
+  function query(){
+    if(releaseChecks.get(platform)!==check)return;
+    api("/api/status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:appId,platform:platform})})
+      .then(function(r){return (r.statuses||[]).find(function(x){return x.platform===platform})})
+      .catch(function(){return null}).then(function(latest){
+        if(releaseChecks.get(platform)!==check)return;
+        if(latest){
+          ST.statuses=ST.statuses.map(function(x){return x.platform===platform?latest:x});
+        }
+        if(latest&&latest.state!=="unknown"&&latest.state!=="pending"&&!canReleaseNow(latest)){
+          releaseChecks.delete(platform);lg(label+"，最新状态："+stat(latest.state));
+        }else if(attempt<delays.length){schedule()}
+        else{
+          check.message=(latest?"平台状态尚未更新":"状态查询失败")+"，请稍后重新查询，勿重复发布";
+          lg(label+"请求已受理，"+check.message);
+        }
+        redraw();
+      });
+  }
+  redraw();schedule();
+}
+function confirmReleaseNow(platform){platform=platform||"huawei";if(releaseChecks.has(platform))return;var titles={huawei:"华为立即上线",huawei_harmony:"华为鸿蒙立即上线",google:"Google 全量发布",apple:"Apple 立即发布"};var descs={huawei:"将审核通过的定时上架版本改为<b>立即上架</b>（原定时时间作废）。确认执行？",huawei_harmony:"将审核通过的预约上架版本改为<b>立即上架</b>（原定时时间作废）。确认执行？",google:"将分阶段发布（百万分之一比例）的版本改为<b>100% 全量发布</b>。确认执行？",apple:"将审核通过、待开发者发布的版本<b>立即发布</b>到 App Store。确认执行？"};titles.huawei_android=titles.huawei;descs.huawei_android=descs.huawei;var h='<div class="overlay" onclick="if(event.target===this)clh()"><div class="modal" style="text-align:center;--modal-min-w:340px"><p style="margin:var(--space-2) 0 var(--space-3);font-size:var(--font-title);font-weight:600">'+titles[platform]+'</p><p style="color:var(--mut);font-size:var(--font-body);margin-bottom:var(--space-5)">'+descs[platform]+'</p><div style="display:flex;gap:var(--space-2);justify-content:center"><button onclick=doReleaseNow("'+platform+'") style="background:var(--acc)">确认执行</button><button class=secondary onclick=clh()>取消</button></div></div></div>';var d=document.createElement("div");d.innerHTML=h;document.body.appendChild(d.firstElementChild)}
 function doReleaseNow(platform){clh();var a=ST.cur;if(!a||!a.package_name){toast("请选择应用","err");return}
 var label=platform==="google"?"Google 全量发布":(platform==="apple"?"Apple 立即发布":(platform==="huawei_harmony"?"华为鸿蒙立即上线":"华为立即上线"));lg("== "+label+" "+a.name+" ==");busy(true);
-api("/api/release-now",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:platform})}).then(function(r){busy(false);if(r&&r.ok){lg(label+"请求成功"+(r.result&&r.result.message?"："+r.result.message:""),"ok");ds()}else{lg(label+"失败: "+((r&&r.error)||"未知错误"),"err")}}).catch(function(){busy(false);lg(label+"请求失败","err")})}
-function renderStatusGrid(s,errs){var e=document.getElementById("sg");if(!e)return;var sb=document.getElementById("shareBtn");errs=errs||[];
+var generation=statusGeneration;
+api("/api/release-now",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:platform})}).then(function(r){
+  busy(false);
+  if(r&&r.ok){
+    lg(label+"请求成功"+(r.result&&r.result.message?"："+r.result.message:""),"ok");
+    if(generation===statusGeneration)watchRelease(a.id,platform,label);
+  }else{
+    var error=label+"失败："+((r&&r.error)||"未知错误");lg(error,"err");toast(error,"err");
+  }
+},function(){busy(false);var error=label+"结果未知，请先查询状态，勿重复发布";lg(error,"err");toast(error,"err")})}
+function renderStatusGrid(s,errs){var e=document.getElementById("sg");if(!e)return;var sb=document.getElementById("shareBtn");errs=errs||[];ST.statusErrors=errs;
 var order={huawei:0,huawei_android:0,huawei_harmony:1,oppo:2,vivo:3,xiaomi:4,honor:5,google:6,apple:7,qq:8}
 var nm={huawei:"华为",huawei_android:"华为 Android",huawei_harmony:"华为鸿蒙",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"}
 var list=(s||[]).slice().sort(function(a,b){return (order[a.platform]!==undefined?order[a.platform]:99)-(order[b.platform]!==undefined?order[b.platform]:99)});var gridList=list.slice();
@@ -669,7 +734,7 @@ var rev=(x.reviewing_version_names||[]).join(", ");var draft=(x.draft_version_na
 var note=(x.audit_note||"").trim();
 var revText=note?esc(note):(rev?esc(rev):(x.state==="reviewing"?"审核中":"-"));
 if(x.review_report_url)revText+='<div><a href="'+esc(x.review_report_url)+'" target="_blank" rel="noopener noreferrer">查看 vivo 审核报告</a></div>';
-h+='<div class="card"><div class="section-head"><b style="font-size:var(--font-caption);white-space:nowrap">'+esc(nm[x.platform]||x.platform)+'</b><span style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;justify-content:flex-end">'+(((x.platform==="huawei"||x.platform==="huawei_android"||x.platform==="huawei_harmony")&&x.state==="pending"&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\''+x.platform+'\')">立即上线</button>':"")+((x.platform==="google"&&x.google_release_now&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'google\')">全量发布</button>':"")+((x.platform==="apple"&&x.apple_release_now&&isAdmin())?'<button class=mini-btn style="white-space:nowrap" onclick="confirmReleaseNow(\'apple\')">立即发布</button>':"")+'<span class="state '+x.state+'" style="white-space:nowrap">'+stat(x.state)+'</span></span></div>'+row("已上架版本",'<span class=v style="white-space:pre-line">'+live+'</span>')+((x.pending_version_names&&x.pending_version_names.length)?row("待发布版本",'<span class=v>'+esc(x.pending_version_names.join(", "))+(x.pending_release_time?'（定时 '+esc(x.pending_release_time)+'）':'')+'</span>'):"")+row("审核状态",revText)+row("草稿未送审",draft?esc(draft):"-")+(tstRow?row("内测版本",esc(tstRow)):"")+'</div>'});
+h+='<div class="card"><div class="section-head"><b style="font-size:var(--font-caption);white-space:nowrap">'+esc(nm[x.platform]||x.platform)+'</b><span style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;justify-content:flex-end">'+releaseControl(x)+(releaseChecks.has(x.platform)?'':'<span class="state '+x.state+'" style="white-space:nowrap">'+stat(x.state)+'</span>')+'</span></div>'+row("已上架版本",'<span class=v style="white-space:pre-line">'+live+'</span>')+((x.pending_version_names&&x.pending_version_names.length)?row("待发布版本",'<span class=v>'+esc(x.pending_version_names.join(", "))+(x.pending_release_time?'（定时 '+esc(x.pending_release_time)+'）':'')+'</span>'):"")+row("审核状态",revText)+row("草稿未送审",draft?esc(draft):"-")+(tstRow?row("内测版本",esc(tstRow)):"")+'</div>'});
 e.innerHTML=h}
 function shareStatus(){
 var list=ST.statuses||[],a=ST.cur;
