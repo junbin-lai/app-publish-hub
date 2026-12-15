@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..base import StoreAdapter, StoreError
+from ..error_hints import needs_version_state
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, utcnow_iso
 
 _BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -558,7 +559,7 @@ class AppleAdapter(StoreAdapter):
                 try:
                     detail: Any = json.loads(raw)
                 except Exception:
-                    detail = raw[:300]
+                    detail = raw
                 raise StoreError(
                     f"App Store Connect API {method} {path} 失败: HTTP {resp.status} {detail}",
                 )
@@ -657,7 +658,6 @@ class AppleAdapter(StoreAdapter):
         version_str = str(sel.get("version_name") or "") or release.version_name or ""
         if not version_str:
             raise StoreError("Apple 发布需要提供 version_name（版本号，如 4.19.1）")
-        release_notes = release.release_notes or ""
 
         if dry_run:
             extra = f"，构建 {sel.get('build_number') or sel_build_id}" if sel_build_id else "（按版本号匹配构建）"
@@ -696,6 +696,22 @@ class AppleAdapter(StoreAdapter):
         if not version_id:
             raise StoreError(f"Apple 版本创建失败（versionString: {version_str}）")
 
+        try:
+            return self._publish_version(apple_app_id, version_id, version_str, release, sel, step_cb)
+        except StoreError as exc:
+            # 仅对没有具体原因的状态冲突，按本次操作的版本 ID 做一次只读核对。
+            # 诊断失败仍抛原异常，不重复提交，不改变发布结果。
+            if needs_version_state(str(exc)):
+                try:
+                    data = self._asc_request_once('GET', f'/appStoreVersions/{version_id}')
+                    attrs = (data.get('data') or {}).get('attributes') or {}
+                    exc.apple_state = attrs.get('appStoreState') or attrs.get('appVersionState')
+                except (StoreError, OSError, ValueError, AttributeError):
+                    pass
+            raise
+
+    def _publish_version(self, apple_app_id, version_id, version_str, release, sel, step_cb):
+        sel_build_id = str(sel.get('build_id') or '')
         # 1.5) 发布方式（新建与复用的版本都显式写一次，不再沿用上一版在 App Store Connect 的设置）
         self._set_release_type(version_id, release, step_cb)
 

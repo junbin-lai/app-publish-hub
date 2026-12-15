@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .apk_meta import extract_apk_icon, parse_build, parse_apk
 from .base import StoreError, TaskKilledError
+from .error_hints import add_hints, error_hint
 from .catalog import get_catalog
 from .config import load_credentials
 from .models import Platform
@@ -628,13 +629,17 @@ def _check_kill(tid: str):
             raise TaskKilledError()
 
 
-def _record_error(tid: str, plat: str, targets, msg: str, label: str = "错误"):
+def _record_error(tid: str, plat: str, targets, msg: str, label: str = "错误", state=""):
     """平台线程失败：记录错误 + 推进整体进度（锁外再写状态，Lock 不可重入）。
     label 用于区分普通错误与手动停止（传空串则只显示 msg 本身）。"""
+    item = {"platform": plat, "error": msg}
+    hint = error_hint(plat, msg, state)
+    if hint:
+        item["hint"] = hint
     with _task_lock:
         t = _TASKS.get(tid)
         if t is not None:
-            t.setdefault("errors", []).append({"platform": plat, "error": msg})
+            t.setdefault("errors", []).append(item)
             done_n = len(t.get("results") or []) + len(t.get("errors") or [])
             t["progress"] = min(95, 15 + int(75 * done_n / max(1, len(targets))))
     _pstate(tid, plat, "error")
@@ -807,6 +812,8 @@ def _publish_worker(tid: str):
                 ok = bool(res.ok)
                 item = {"platform": key, "ok": ok, "message": res.message,
                         "remote_reference": res.remote_reference, "state": res.state.value}
+                if not ok and key == 'apple':
+                    item['hint'] = error_hint(key, res.message)
                 with _task_lock:
                     t = _TASKS.get(tid)
                     if t is not None:
@@ -819,7 +826,10 @@ def _publish_worker(tid: str):
             except TaskKilledError:
                 _record_error(tid, key, targets, "已手动停止", label="")
             except StoreError as e:
-                _record_error(tid, key, targets, str(e))
+                msg = str(e)
+                if key == 'apple' and isinstance(e.__cause__, StoreError) and str(e.__cause__) not in msg:
+                    msg += '\n' + str(e.__cause__)
+                _record_error(tid, key, targets, msg, state=getattr(e, 'apple_state', ''))
             except Exception as e:  # 线程内兜底，单平台异常不影响其他平台线程
                 # 适配器可能把回调抛出的 TaskKilledError 包装成普通异常，这里按停止请求归一处理
                 if _TASKS.get(tid, {}).get("kill_req"):
@@ -1265,6 +1275,7 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
                 errors.append({"platform": key, "error": str(e)})
             except Exception as e:
                 errors.append({"platform": key, "error": f"异常: {e}"})
+    add_hints({'errors': errors})
     return statuses, errors
 
 
@@ -1647,7 +1658,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/harmony/versions":
                 return self._api_harmony_versions()
             if path == "/api/apple/builds":
-                return self._api_apple_builds()
+                try:
+                    return self._api_apple_builds()
+                except StoreError as exc:
+                    return _json_response(self, {'ok': False, 'error': str(exc),
+                                                'hint': error_hint('apple', exc)}, 500)
             if path == "/api/google/apk/check":
                 return self._api_google_apk_check()
             if path == "/api/google/apk":
@@ -1674,7 +1689,7 @@ class Handler(BaseHTTPRequestHandler):
                     task = _c.deepcopy(_TASKS.get(tid, {"error": "not found"}))
                 if task.get("app_id") and self._app_denied(str(task["app_id"])):
                     return
-                return _json_response(self, task)
+                return _json_response(self, add_hints(task))
             if path == "/api/tasks":
                 import copy as _c2
                 # light=1 只返回 running 列表：前端侧栏角标每几秒刷一次，
@@ -1693,7 +1708,7 @@ class Handler(BaseHTTPRequestHandler):
                                if v.get("status") in ("done", "error", "killed")
                                and not v.get("dry_run") and _visible(v)]
                 history.sort(key=lambda x: x.get("finished_at", ""), reverse=True)
-                return _json_response(self, {"running": running, "history": history[:_HISTORY_MAX]})
+                return _json_response(self, {"running": running, "history": [add_hints(t) for t in history[:_HISTORY_MAX]]})
             return _json_response(self, {"error": "not found"}, 404)
         except Exception as e:
             return _json_response(self, {"error": str(e)}, 500)
@@ -2180,6 +2195,9 @@ class Handler(BaseHTTPRequestHandler):
             result = adapter.release_now(package)
         except StoreError as e:
             self._audit(action, False, str(e))
+            if platform == 'apple':
+                return _json_response(self, {'ok': False, 'error': str(e),
+                                            'hint': error_hint(platform, e)}, 400)
             raise
         self._audit(action, True, (result or {}).get("message") or "")
         return _json_response(self, {

@@ -29,6 +29,7 @@ import requests
 
 from . import board_config
 from .base import StoreError
+from .error_hints import failure_text
 from .models import AuditState
 
 try:
@@ -250,8 +251,7 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "")
     results = task.get("results") or []
     errors = task.get("errors") or []
     ok_plats = [PLATFORM_NAMES.get(r.get("platform"), r.get("platform")) for r in results if r.get("ok")]
-    bad = list(errors)
-    bad += [{"platform": r.get("platform"), "error": r.get("message") or "未成功"} for r in results if not r.get("ok")]
+    bad = list(errors) + [r for r in results if not r.get('ok')]
 
     if status == "done":
         template, icon, word = "green", "✅", "提审完成"
@@ -281,15 +281,15 @@ def build_publish_card(task: Dict[str, Any], app_name: str, image_key: str = "")
     ]
     elements: List[Dict[str, Any]] = [{"tag": "div", "fields": fields}]
     if bad:
-        shown = bad[:6]
+        shown = [(b.get('platform'), failure_text(b)) for b in bad[:6]]
         lines = "\n".join(
-            f"❌ {PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}：{_err_text(b.get('error'))}"
-            for b in shown
+            f"❌ {PLATFORM_NAMES.get(platform, platform)}：{_err_text(text)}"
+            for platform, text in shown
         )
         tails = []
         if len(bad) > 6:
             tails.append(f"…等共 {len(bad)} 个问题")
-        if any(len(str(b.get("error") or "")) > 500 for b in shown):
+        if any(len(str(text)) > 500 for _, text in shown):
             tails.append("明细较长已省略，完整内容见 App发布中枢 · 发布历史")
         more = ("\n" + "\n".join(tails)) if tails else ""
         elements.append({"tag": "div", "text": {"tag": "lark_md", "content": f"**失败明细**\n{lines}{more}"}})
@@ -1304,9 +1304,7 @@ def _publish_values(task: Dict[str, Any], app_name: str) -> Dict[str, str]:
     errors = task.get("errors") or []
     ok_plats = [PLATFORM_NAMES.get(r.get("platform"), r.get("platform"))
                 for r in results if r.get("ok")]
-    bad = list(errors)
-    bad += [{"platform": r.get("platform"), "message": r.get("message") or "未成功"}
-            for r in results if not r.get("ok")]
+    bad = list(errors) + [r for r in results if not r.get('ok')]
     vname = _sheet_platform_versions(task) or str(
         task.get("version_label") or task.get("version_name") or "")
     vcode = task.get("version_code")
@@ -1319,7 +1317,7 @@ def _publish_values(task: Dict[str, Any], app_name: str) -> Dict[str, str]:
         "结果": _status_word(task),
         "成功平台": "、".join(ok_plats) or "—",
         "失败明细": "\n".join(
-            f"{PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}: {_err_text(b.get('message') or b.get('error'))}"
+            f"{PLATFORM_NAMES.get(b.get('platform'), b.get('platform'))}: {_err_text(failure_text(b))}"
             for b in bad[:8]) or "—",
         "操作者": str(task.get("user") or ""),
         "结束时间": str(task.get("finished_at") or ""),

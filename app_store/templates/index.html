@@ -147,6 +147,11 @@ label{display:block;color:var(--mut);font-size:var(--font-label);margin:var(--sp
 a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 @media(pointer:coarse){button,button.sm,.mini-btn{min-height:44px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}.spinner{animation-duration:.8s!important;animation-iteration-count:infinite!important}}
+.failure-hint,.failure-raw{white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--font-label);line-height:1.6}
+.failure-hint{color:var(--err);margin-top:var(--space-1)}
+.failure-raw{white-space:normal;min-width:0;color:var(--txt)}
+.failure-raw summary{cursor:pointer;padding:6px 0;text-decoration:underline;text-underline-offset:3px}
+.failure-raw pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto;margin:0;font-size:inherit}
 </style>
 </head>
 <body>
@@ -289,6 +294,16 @@ toast("已删除账号 "+u.username);showUserModal()}).catch(function(){toast("�
 function toast(m,t){var e=$("toast");e.style.display="flex";e.innerHTML='<div class="modal" style="width:auto;max-width:400px;text-align:center">'+esc(m)+'<div style="margin-top:12px"><button id=tb>确定</button></div></div>';e.style.background="transparent";clearTimeout(e._t);e._t=setTimeout(close,2600);var b=e.querySelector('#tb');if(b)b.addEventListener('click',close)}
 function close(){ $("toast").style.display="none" }
 function lg(t,c){var e=$("lg");if(e){var d=document.createElement("div");d.className=c||"";d.textContent=t;e.appendChild(d);e.scrollTop=e.scrollHeight}}
+function failureHTML(item,prefix){
+  var raw=item.error||item.message||"未知错误";
+  var text='<div class="failure-hint">'+esc(prefix+(item.hint||raw))+'</div>';
+  if(!item.hint||item.hint===raw)return text;
+  return text+'<details class="failure-raw"><summary>查看原始错误信息</summary><pre tabindex="0">'+esc(raw)+'</pre></details>';
+}
+function logFailure(item,prefix){
+  var log=$("lg");if(!log)return;
+  log.insertAdjacentHTML("beforeend",failureHTML(item||{},prefix));log.scrollTop=log.scrollHeight;
+}
 function busy(o){document.querySelectorAll("button,input,select,textarea").forEach(function(b){if(b.id==="tstop")return;b.disabled=o})}
 function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem("dshTheme",t)}catch(e){}var b=$("themeBtn");if(b)b.innerHTML=t==="dark"?iconSvg("sun")+"浅色":iconSvg("moon")+"深色"}
 function toggleTheme(){setTheme(document.documentElement.dataset.theme==="dark"?"light":"dark")}
@@ -390,7 +405,7 @@ if(retry)retry.classList.add("hide");
 sel.innerHTML='<option value="">加载中…</option>';
 api("/api/apple/builds?app_id="+encodeURIComponent(a.id)).then(function(r){
 if(!sel||!ST.cur||ST.cur.id!==a.id)return;
-if(!r||!r.ok){sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("Apple 构建拉取失败: "+((r&&r.error)||"未知错误"),"err");return}
+if(!r||!r.ok){sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");logFailure(r,"Apple 构建拉取失败：");return}
 var rows=r.builds||[];ST.AB=rows;ST.ABAPP=a.id;
 if(!rows.length){sel.innerHTML='<option value="">没有已上传构建</option>';return}
 renderAppleSel()}).catch(function(e){if(!sel||!ST.cur||ST.cur.id!==a.id)return;sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("Apple 构建拉取异常: "+e,"err")})}
@@ -626,6 +641,11 @@ se.innerHTML=sl.map(function(s,i){var st;
     else if(t.status==="running"){st=i<li?"ok":"cur"}
     else{st=i<li?"ok":"err"}}
   var icon=st==="ok"?iconSvg("check"):st==="err"?iconSvg("cross"):iconSvg("bolt");
+  var failure=errMap[sel||p]||doneMap[sel||p];
+  if(failure&&failure.hint&&!failure.ok){
+    var raw=failure.error||failure.message;
+    if(raw&&s.endsWith(raw))return failureHTML(failure,s.slice(0,-raw.length));
+  }
   return '<div><span class="icon '+st+'" aria-hidden="true">'+icon+'</span>'+esc(s)+"</div>"
 }).join("");se.scrollTop=se.scrollHeight}
 function dlog(){try{console.log.apply(console,["[dash]"].concat([].slice.call(arguments)))}catch(e){}}
@@ -638,8 +658,8 @@ renderTask(t)
 if(t.status==="done"||t.status==="error"||t.status==="killed"){var finTid=ST.POLL,finApp=ST.POLLAPP;ST.POLL=null;dlog("poll: 任务结束 tid="+finTid+" app="+(finApp||"?")+" status="+t.status+" → 面板保留终态，等待关闭");var stopped=t.status==="killed";var isOk=t.status==="done"&&!(t.errors||[]).length&&!(t.results||[]).some(function(v){return !v.ok});
 $("tclose").style.display="inline-block";$("tclose").onclick=function(){ST.MCLOSE=true;stopPoll()};
 lg("== "+(stopped?"✓ 提审已停止":(isOk?"✓ 提审完成":"✗ 提审有错误"))+" ==",stopped||isOk?"ok":"err");
-(t.results||[]).forEach(function(v){lg("["+v.platform+"] "+(v.ok?"✓ ":"✗ ")+v.message,v.ok?"ok":"err")});
-(t.errors||[]).forEach(function(v){lg("["+v.platform+"] 错误:"+v.error,"err")});
+(t.results||[]).forEach(function(v){if(v.ok)lg("["+v.platform+"] ✓ "+v.message,"ok");else logFailure(v,"["+v.platform+"] ✗ ")});
+(t.errors||[]).forEach(function(v){logFailure(v,"["+v.platform+"] 错误：")});
 ST.SHOWNFIN[finApp]=finTid;
 // 刷新历史与运行中列表（更新侧栏角标）；不再跨应用自动接续——每个应用独立
 api("/api/tasks").then(function(tr){ST.HIST=(tr&&tr.history)||[];var run=(tr&&tr.running)||[];var m={};run.forEach(function(r){if(r.app_id)m[r.app_id]=r});ST.RUNNING=m;dlog("poll结束刷新: running="+Object.keys(m).join(",")+"（"+run.length+" 个）角标已更新");renderSb();renderHistory(appHistory(5))})}
@@ -716,18 +736,18 @@ api("/api/release-now",{method:"POST",headers:{"Content-Type":"application/json"
     lg(label+"请求成功"+(r.result&&r.result.message?"："+r.result.message:""),"ok");
     if(generation===statusGeneration)watchRelease(a.id,platform,label);
   }else{
-    var error=label+"失败："+((r&&r.error)||"未知错误");lg(error,"err");toast(error,"err");
+    logFailure(r,label+"失败：");toast(label+"失败："+((r&&(r.hint||r.error))||"未知错误"),"err");
   }
 },function(){busy(false);var error=label+"结果未知，请先查询状态，勿重复发布";lg(error,"err");toast(error,"err")})}
 function renderStatusGrid(s,errs){var e=document.getElementById("sg");if(!e)return;var sb=document.getElementById("shareBtn");errs=errs||[];ST.statusErrors=errs;
 var order={huawei:0,huawei_android:0,huawei_harmony:1,oppo:2,vivo:3,xiaomi:4,honor:5,google:6,apple:7,qq:8}
 var nm={huawei:"华为",huawei_android:"华为 Android",huawei_harmony:"华为鸿蒙",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"}
 var list=(s||[]).slice().sort(function(a,b){return (order[a.platform]!==undefined?order[a.platform]:99)-(order[b.platform]!==undefined?order[b.platform]:99)});var gridList=list.slice();
-(errs||[]).forEach(function(x){gridList.push({platform:x.platform,_isErr:true,_err:(x.error||"未知错误")})});
+(errs||[]).forEach(function(x){gridList.push({platform:x.platform,_isErr:true,_err:x})});
 if(!gridList.length){ST.statuses=null;if(sb)sb.classList.add("hide");e.innerHTML='<div class=muted>无数据</div>';return}
 gridList.sort(function(a,b){return (order[a.platform]!==undefined?order[a.platform]:99)-(order[b.platform]!==undefined?order[b.platform]:99)});ST.statuses=list;if(list.length&&sb)sb.classList.remove("hide");
 var h="";gridList.forEach(function(x){
-if(x._isErr){h+='<div class="card"><div class="section-head"><b style="font-size:var(--font-caption);white-space:nowrap">'+esc(nm[x.platform]||x.platform)+'</b><span class="state rejected" style="white-space:nowrap">查询失败</span></div>'+row("错误信息",'<span style="color:var(--err)">'+esc(x._err)+'</span>')+'</div>';return}
+if(x._isErr){h+='<div class="card"><div class="section-head"><b style="font-size:var(--font-caption);white-space:nowrap">'+esc(nm[x.platform]||x.platform)+'</b><span class="state rejected" style="white-space:nowrap">查询失败</span></div>'+failureHTML(x._err,"错误信息：")+'</div>';return}
 var liveArr=(x.live_version_names||[]).slice();if(!liveArr.length&&x.live_version_codes)liveArr=x.live_version_codes.map(String);
 var live=liveArr.length?liveArr.join("<br>"):"-";
 var rev=(x.reviewing_version_names||[]).join(", ");var draft=(x.draft_version_names||[]).join(", ");var beta=(x.beta_version_names||[]).join(", ");var alpha=(x.alpha_version_names||[]).join(", ");var inter=(x.internal_version_names||[]).join(", ");var tst=[];if(beta)tst.push("Beta:"+beta);if(alpha)tst.push("Alpha:"+alpha);if(inter)tst.push("内测:"+inter);var tstRow=tst.join(" ；");
@@ -809,9 +829,14 @@ var PLATFORM_NAMES={huawei:"华为",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",hono
 function appName(id){var a=(ST.apps||[]).find(function(x){return x.id===id});return (a&&a.name)||id}
 function appHistory(limit){var cur=ST.cur;var h=(ST.HIST||[]).filter(function(t){return !cur||t.app_id===cur.id});return limit?h.slice(0,limit):h}
 function historyRowsHTML(hist){var h="";(hist||[]).forEach(function(t){var isOk=t.status==="done"&&!(t.errors||[]).length&&!(t.results||[]).some(function(v){return !v.ok});var st=t.status==="killed"?"killed":(isOk?"ok":"err");var dn=(t.dry_run?" (dry-run)":"");var v=historyRecordVersion(t);var failed=(t.errors||[]).map(function(e){return e.platform}).concat((t.results||[]).filter(function(v){return !v.ok}).map(function(v){return v.platform})).filter(function(p,i,a){return p&&a.indexOf(p)===i});var failLabel=t.status==="killed"?"未完成平台：":"失败平台：";var failLine=failed.length?'<div style="font-size:var(--font-label);color:var(--err);margin-top:var(--space-1)">'+failLabel+esc(failed.map(function(p){return PLATFORM_NAMES[p]||p}).join("、"))+'</div>':"";
-// 失败明细：历史卡片默认折叠，点开看平台返回的完整报错（日志区刷新后看不到，这里长期保留）
-var errItems=(t.errors||[]).map(function(e){return (PLATFORM_NAMES[e.platform]||e.platform)+"："+(e.error||"未知错误")}).concat((t.results||[]).filter(function(v){return !v.ok}).map(function(v){return (PLATFORM_NAMES[v.platform]||v.platform)+"："+(v.message||"未成功")}));
-var errDetail=errItems.length?'<details style="margin-top:6px"><summary style="cursor:pointer;font-size:var(--font-label);color:var(--err)">失败明细</summary><div style="font-size:var(--font-label);color:var(--txt);white-space:pre-wrap;word-break:break-all;margin-top:4px">'+esc(errItems.join("\n"))+'</div></details>':"";
+// 有中文提示时直接展示，原文折叠；其他平台保持原来的失败明细。
+var errItems=[],errDetail="";
+(t.errors||[]).concat((t.results||[]).filter(function(v){return !v.ok})).forEach(function(item){
+  var prefix=(PLATFORM_NAMES[item.platform]||item.platform)+"：";
+  if(item.hint)errDetail+=failureHTML(item,prefix);
+  else errItems.push(prefix+(item.error||item.message||"未知错误"));
+});
+if(errItems.length)errDetail+='<details class="failure-raw"><summary>失败明细</summary><pre tabindex="0">'+esc(errItems.join("\n"))+'</pre></details>';
 // 手动停止的任务：同时列出已完成平台（绿色）——停止前已完成的平台是真的完成了（真实发布会已提交到商店），
 // 只列未完成会让人误以为全部都没跑
 var okPlats=(t.results||[]).filter(function(v){return v.ok}).map(function(v){return v.platform}).filter(function(p,i,a){return p&&a.indexOf(p)===i});
