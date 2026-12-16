@@ -812,7 +812,7 @@ def _publish_worker(tid: str):
                 ok = bool(res.ok)
                 item = {"platform": key, "ok": ok, "message": res.message,
                         "remote_reference": res.remote_reference, "state": res.state.value}
-                if not ok and key == 'apple':
+                if not ok:
                     item['hint'] = error_hint(key, res.message)
                 with _task_lock:
                     t = _TASKS.get(tid)
@@ -827,7 +827,7 @@ def _publish_worker(tid: str):
                 _record_error(tid, key, targets, "已手动停止", label="")
             except StoreError as e:
                 msg = str(e)
-                if key == 'apple' and isinstance(e.__cause__, StoreError) and str(e.__cause__) not in msg:
+                if isinstance(e.__cause__, StoreError) and str(e.__cause__) not in msg:
                     msg += '\n' + str(e.__cause__)
                 _record_error(tid, key, targets, msg, state=getattr(e, 'apple_state', ''))
             except Exception as e:  # 线程内兜底，单平台异常不影响其他平台线程
@@ -1658,11 +1658,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/harmony/versions":
                 return self._api_harmony_versions()
             if path == "/api/apple/builds":
-                try:
-                    return self._api_apple_builds()
-                except StoreError as exc:
-                    return _json_response(self, {'ok': False, 'error': str(exc),
-                                                'hint': error_hint('apple', exc)}, 500)
+                return self._api_apple_builds()
             if path == "/api/google/apk/check":
                 return self._api_google_apk_check()
             if path == "/api/google/apk":
@@ -1711,6 +1707,12 @@ class Handler(BaseHTTPRequestHandler):
                 return _json_response(self, {"running": running, "history": [add_hints(t) for t in history[:_HISTORY_MAX]]})
             return _json_response(self, {"error": "not found"}, 404)
         except Exception as e:
+            platform = {'/api/apple/builds': 'apple', '/api/harmony/versions': 'huawei_harmony',
+                        '/api/google/bundles': 'google', '/api/google/apk': 'google',
+                        '/api/google/apk/check': 'google'}.get(path)
+            if platform:
+                return _json_response(self, {'ok': False, 'error': str(e),
+                                            'hint': error_hint(platform, e)}, 500)
             return _json_response(self, {"error": str(e)}, 500)
 
     # ---- POST ----
@@ -1737,7 +1739,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/apk/meta":
                 return self._api_apk_meta(body)
             if path == "/api/release-now":
-                return self._api_release_now(body)
+                try:
+                    return self._api_release_now(body)
+                except Exception as exc:
+                    platform = str(body.get('platform') or '').lower()
+                    return _json_response(self, {'ok': False, 'error': str(exc),
+                                                'hint': error_hint(platform, exc)},
+                                          400 if isinstance(exc, StoreError) else 500)
             if path == "/api/tasks/stop":
                 return self._api_tasks_stop(body)
             if path == "/api/tasks/clear":
@@ -2195,9 +2203,6 @@ class Handler(BaseHTTPRequestHandler):
             result = adapter.release_now(package)
         except StoreError as e:
             self._audit(action, False, str(e))
-            if platform == 'apple':
-                return _json_response(self, {'ok': False, 'error': str(e),
-                                            'hint': error_hint(platform, e)}, 400)
             raise
         self._audit(action, True, (result or {}).get("message") or "")
         return _json_response(self, {
@@ -2399,6 +2404,8 @@ class Handler(BaseHTTPRequestHandler):
         adapter = get_adapter("google", creds)
         result = adapter.probe_signed_apk(package, version_code)
         result["cached"] = False
+        if not result.get('ok'):
+            result['hint'] = error_hint('google', result.get('error'))
         return _json_response(self, result, 200 if result.get("ok") else 409)
 
     def _api_google_apk(self):

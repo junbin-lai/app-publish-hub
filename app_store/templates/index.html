@@ -429,7 +429,7 @@ if(retry)retry.classList.add("hide");
 sel.innerHTML='<option value="">加载中…</option>';
 api("/api/harmony/versions?app_id="+encodeURIComponent(a.id)).then(function(r){
 if(!sel||!ST.cur||ST.cur.id!==a.id)return;
-if(!r||!r.ok){sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("鸿蒙构建版本拉取失败: "+((r&&r.error)||"未知错误"),"err");return}
+if(!r||!r.ok){sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");logFailure(r,"鸿蒙构建版本拉取失败：");return}
 var rows=r.versions||[];ST.HV=rows;ST.HVAPP=a.id;
 if(!rows.length){sel.innerHTML='<option value="">没有已上传的版本</option>';return}
 renderHarmonySel()}).catch(function(e){if(!sel||!ST.cur||ST.cur.id!==a.id)return;sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("鸿蒙构建版本拉取异常: "+e,"err")})}
@@ -859,7 +859,7 @@ function showBundleModal(){var a=ST.cur;if(!a)return;if(!a.package_name){toast("
 lg("== 拉取 Google Play Bundle 版本列表（"+a.name+"） ==");
 clh();var d=document.createElement("div");d.innerHTML='<div class="overlay" onclick="if(event.target===this)clh()"><div class="modal" style="--modal-min-w:600px"><div class="muted" style="padding:var(--space-2) 2px">正在从 Google Play 拉取版本列表…</div></div></div>';document.body.appendChild(d.firstElementChild);
 api("/api/google/bundles?app_id="+encodeURIComponent(a.id)).then(function(r){
-if(!r.ok){clh();var em=r.error||"拉取失败";lg("Google 版本列表拉取失败: "+em,"err");toast(em,"err");return}
+if(!r.ok){clh();logFailure(r,"Google 版本列表拉取失败：");toast(r.hint||r.error||"拉取失败","err");return}
 ST.GB=r.bundles||[];ST.GBPAGE=1;renderBundleModal();lg("已拉取 "+ST.GB.length+" 个 Bundle 版本","ok")}).catch(function(e){clh();lg("Google 版本列表拉取异常: "+e,"err");toast("拉取异常","err")})}
 function renderBundleModal(){var rows=ST.GB||[];var per=10;var total=Math.max(1,Math.ceil(rows.length/per));var pg=Math.min(Math.max(1,ST.GBPAGE||1),total);ST.GBPAGE=pg;var view=rows.slice((pg-1)*per,pg*per);
 var hd='<div style="display:flex;gap:var(--space-2);font-size:var(--font-label);color:var(--mut);padding:0 var(--space-1) var(--space-1);border-bottom:1px solid var(--hairline)"><span style="flex:0 0 84px">版本号</span><span style="flex:1">版本名称</span><span style="flex:0 0 76px">上传时间</span><span style="flex:0 0 64px">安装人数</span><span style="flex:0 0 170px">发布版本状态</span><span style="flex:0 0 52px"></span></div>';
@@ -882,11 +882,11 @@ function renderGSel(){var e=$("gsel");if(!e)return;var s=ST.GBSEL;if(!s){e.inner
 e.innerHTML='<div class=row><span class=k>版本</span><span class=v>'+esc(s.version_name||"—")+'（versionCode '+s.version_code+'）</span></div>'
 +'<div class=row><span class=k>发布状态</span><span class=v>'+esc(s.release_status||"—")+'</span></div>'
 +'<div style="margin-top:var(--space-2)"><button onclick="dapk()">下载签名 APK</button><span class="muted" style="font-size:var(--font-caption);margin-left:var(--space-2)">下载由浏览器接管</span></div>'}
-function dapk(){var a=ST.cur,s=ST.GBSEL;if(!a||!s)return;var label=(s.version_name||s.version_code);lg("== 从 Google Play 下载签名 APK: "+label+"（versionCode "+s.version_code+"） ==");var q="app_id="+encodeURIComponent(a.id)+"&version_code="+encodeURIComponent(s.version_code)+"&version_name="+encodeURIComponent(s.version_name||"");var u="/api/google/apk?"+q,cu="/api/google/apk/check?"+q;toast("正在检查该版本 APK 是否已就绪…");api(cu).then(function(r){if(!r.ok){var em=r.error||"APK 尚未就绪，请稍后重试";lg("下载预检失败: "+em,"err");toast(em,"err");return}var mb=r.size?("（"+(r.size/1048576).toFixed(1)+" MB"+(r.cached?" · 本地缓存":"")+"）"):"";lg("预检通过，APK 已就绪"+mb+"，开始下载"+(r.cached?"":"（首次从 Google 实时拉取，速度取决于 VPN）"),"ok");
+function dapk(){var a=ST.cur,s=ST.GBSEL;if(!a||!s)return;var label=(s.version_name||s.version_code);lg("== 从 Google Play 下载签名 APK: "+label+"（versionCode "+s.version_code+"） ==");var q="app_id="+encodeURIComponent(a.id)+"&version_code="+encodeURIComponent(s.version_code)+"&version_name="+encodeURIComponent(s.version_name||"");var u="/api/google/apk?"+q,cu="/api/google/apk/check?"+q;toast("正在检查该版本 APK 是否已就绪…");api(cu).then(function(r){if(!r.ok){logFailure(r,"下载预检失败：");toast(r.hint||r.error||"APK 尚未就绪，请稍后重试","err");return}var mb=r.size?("（"+(r.size/1048576).toFixed(1)+" MB"+(r.cached?" · 本地缓存":"")+"）"):"";lg("预检通过，APK 已就绪"+mb+"，开始下载"+(r.cached?"":"（首次从 Google 实时拉取，速度取决于 VPN）"),"ok");
 // 隐藏 iframe 触发下载：fetch 回调里已无用户点击手势，<a target=_blank>.click() 会被
 // 浏览器弹窗拦截器吞掉（表现为 toast 提示已下载但下载列表无反应）；iframe 加载
 // Content-Disposition: attachment 响应会直接进入下载列表，不弹新页、不被拦截
-var f=document.createElement('iframe');f.style.display='none';f.src=u;f.onload=function(){try{var b=f.contentDocument&&f.contentDocument.body;var d=b?b.innerText:"";if(d){var j=JSON.parse(d);if(j&&!j.ok){lg("下载失败: "+(j.error||"服务端错误"),"err");toast(j.error||"下载失败","err");document.body.removeChild(f)}}}catch(e){}};document.body.appendChild(f);
+var f=document.createElement('iframe');f.style.display='none';f.src=u;f.onload=function(){try{var b=f.contentDocument&&f.contentDocument.body;var d=b?b.innerText:"";if(d){var j=JSON.parse(d);if(j&&!j.ok){logFailure(j,"下载失败：");toast(j.hint||j.error||"下载失败","err");document.body.removeChild(f)}}}catch(e){}};document.body.appendChild(f);
 toast("已开始下载"+mb+"，进度看浏览器下载列表")}).catch(function(e){lg("下载预检异常: "+e,"err");toast("预检异常","err")})}
 function validateAll(){
   var ov=document.createElement("div");

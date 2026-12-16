@@ -114,12 +114,6 @@ _COMMIT_RETRY_DELAY = 8  # 秒，第 n 次重试等待 n 倍
 _EDIT_GONE_MARK = "This Edit has been deleted"
 
 
-def _short_err(e: Any, n: int = 180) -> str:
-    """把异常压成一行短文本（写页面日志用，避免整段 HTML/JSON 刷屏）。"""
-    s = re.sub(r"\s+", " ", str(e or "")).strip()
-    return s if len(s) <= n else s[: n - 1] + "…"
-
-
 class GoogleAdapter(StoreAdapter):
     platform = Platform.GOOGLE
     display_name = "Google Play"
@@ -320,11 +314,11 @@ class GoogleAdapter(StoreAdapter):
                                         f"耗时 {cost:.0f}s），重建 edit 后重传…")
                                 continue
                             if scb:
-                                scb(f"上传失败：HTTP {resp.status}"
+                                scb(f"上传失败"
                                     f"（已传 {sent_mb:.1f}/{fs / 1024 / 1024:.1f}MB，"
-                                    f"耗时 {cost:.0f}s）：{_short_err(body)}")
+                                    f"耗时 {cost:.0f}s）")
                             raise StoreError(
-                                f"Google Play 上传失败: HTTP {resp.status}: {body[:300]}")
+                                f"Google Play 上传失败: HTTP {resp.status}: {body}")
                         uploaded = json.loads(content)
                         break
                     except StoreError:
@@ -341,7 +335,7 @@ class GoogleAdapter(StoreAdapter):
                               file=sys.stderr)
                         if scb:
                             scb(f"上传第 {attempt + 1} 次失败（已传 {sent_mb:.1f}/"
-                                f"{fs / 1024 / 1024:.1f}MB，耗时 {cost:.0f}s）：{_short_err(e)}")
+                                f"{fs / 1024 / 1024:.1f}MB，耗时 {cost:.0f}s）")
                         if attempt < 2:
                             time.sleep(2 ** attempt)
                     finally:
@@ -930,7 +924,7 @@ class GoogleAdapter(StoreAdapter):
                 ).execute()
             except Exception:
                 pass
-            raise StoreError(f"Google 全量发布失败: {self._explain_error(e)}")
+            raise StoreError(f"Google 全量发布失败: {self._explain_error(e)}: {e}") from e
 
     # ---- 签名 APK 下载（generatedapks）----
 
