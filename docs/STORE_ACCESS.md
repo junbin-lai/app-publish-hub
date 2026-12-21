@@ -1,6 +1,6 @@
 # 各平台接入清单（2026-08 实测）
 
-> 全部平台已实现 publish + query_status。以下为各平台实测用的接口与凭证要点。
+> 各平台均有发布和查询适配器。下表描述接口及凭证要求，不表示所有分支都已在正式环境验证。
 
 ## Google Play
 
@@ -79,7 +79,9 @@
 | Token | POST https://connect-api.cloud.huawei.com/api/oauth2/v1/token（JSON body） |
 | OpenAPI | https://connect-api.cloud.huawei.com/api/publish/v2（**Android**）/ v3（HarmonyOS 5+） |
 | 接口 | `appid-list` / `app-info` / `upload-url`(authCode) / multipart 直传 / `app-file-info`(fileType=5 绑定) / `app-info`(newFeatures) / `app-submit` |
-| Harmony | ✅ v3 `version/brief-info/list` 拉取 AGC 已上传构建 / `app-info` 核对当前版本 / `app-submit` 提审（全网 `releaseType=1`、`releasePhase=0`；带 `releaseTime` 即定时上架） |
+| Harmony 已有草稿 | `POST /api/publish/v3/version/brief-info/list` 查询发布版本及关联包，不是全部上传文件。`GET /api/publish/v3/app-info` 核对正式草稿；`GET /api/publish/v2/app-package-info` 可按已知 `packageId` 查询单包。 |
+| Harmony 新包 | Jenkins / 本地签名 APP → `GET /api/publish/v2/upload-url/for-obs` → OBS PUT → `PUT /api/publish/v3/app-package-info`（`fileName` + `objectId`）→ `GET /api/publish/v3/package/compile/status` → 回读草稿。仅保存到此结束。 |
+| Harmony 提审 | 核对 `versionId`、`packageId`、版本名和构建号后，`POST /api/publish/v3/app-submit` 提交当前绑定包（全网 `releaseType=1`、`releasePhase=0`，定时带 `releaseTime`）。不能靠传 `packageId` 切包。新包真实上传、绑定与送审尚待端到端验证。 |
 | 凭证 | `client_id`（19 位 **API 客户端 project_client_id**）/ `client_secret` / `app_id`；Harmony 包名条目需加 `app_kind: "harmony"` |
 | 定时 | ✅ `releaseTime`（提交用 "yyyy-MM-ddTHH:mm:ssZZ"，如 `2026-12-16T10:00:00+0800`；**接口返回的 releaseTime/updateTime 是不带时区的 UTC**） |
 | 立即上架 | ✅ `PUT /api/publish/v2/on-shelf-time`（`changeType=2`，Android 与 HarmonyOS 共用，Harmony 传自己的 appId）；除该接口外 AGC 没有 v3 版本 |

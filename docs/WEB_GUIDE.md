@@ -182,7 +182,7 @@ json.dump(merged, open("config/tasks_history.json", "w"), ensure_ascii=False, in
    > 机器人名字/头像以后想改：回「凭证与基础信息」改应用名称/头像，已发布的应用改完需要**发布一个新版本**才对全部人生效。
 7. 把 App ID / App Secret 填进 `config/board.json`：
 
-   ```json
+   ```text
    "feishu": {
      "app_id": "cli_xxxx",
      "app_secret": "xxxx",
@@ -236,11 +236,11 @@ json.dump(merged, open("config/tasks_history.json", "w"), ensure_ascii=False, in
 
 **默认通知范围**：正式发布且**勾选平台全部提审成功**、**部分平台失败**、**全部失败** 都会通知；
 dry-run 校验、被手动停止、只存草稿等场景默认静默。判定口径：国内平台提交成功即提审；Google 默认自动送审，提交成功即算送审，
-仅存草稿（脚本显式传 `auto_review=false`）不算。
+Google 仅存草稿（脚本显式传 `auto_review=false`）不算。独立的鸿蒙「仅保存草稿」任务直接跳过发布通知与飞书表格写入，不受 Google 的草稿通知选项控制。
 
 以后想调整通知范围，改 `config/board.json` 的 `feishu.notify_on` 字段即可（改完重启）：
 
-```json
+```text
 "notify_on": {
   "all_success": true,      // 勾选平台全部提审成功（默认开启）
   "partial_success": true,  // 部分平台成功（其余失败/仅草稿，默认开启）
@@ -277,11 +277,11 @@ dry-run 校验、被手动停止、只存草稿等场景默认静默。判定口
    —— 没有协作者权限，接口通了也会被拒
 4. `config/board.json` 的 feishu 段加 `"sheet"`，重启 App发布中枢生效
 
-```json
+```text
 "feishu": {
   ...,
   "sheet": {
-    "wiki_token": "QjAlwpcKniPyW9kesHmcDcC6nXg",
+    "wiki_token": "YOUR_WIKI_NODE_TOKEN",
     "sheets": {}   // 可选：{"kkhome": "70aa40"} 显式指定 app_id → 工作表 id，覆盖按名称自动匹配
   }
 }
@@ -308,24 +308,21 @@ dry-run 校验、被手动停止、只存草稿等场景默认静默。判定口
 左侧栏：应用列表（按分类分组；正在发布的应用带「运行中」小角标；只显示当前账号被授权的应用）
 右侧主区：
 
-1. **顶部**：当前选中应用信息（名称 / 包名 / 版本）；右上角「用户管理」（owner，可增删改账号与应用授权）/「我的账号」（其他角色，只能查看并修改自己的密码）
-2. **三列卡片**
-   - **应用信息**：包名、versionName、versionCode（未选包时版本显示 "-"）
-   - **构建产物**：**Android 信息**（AAB/APK **选择文件上传**，区分 .aab / .apk，选后自动解析版本/包名；versionName / versionCode **只在安装包文件真实存在时显示**——目录里记录的旧包被清理后显示 `-`，需重新选择上传）+ **华为鸿蒙构建版本**（应用配置了 `huawei_harmony_package` 才出现：选中应用后自动从 AGC 拉取的构建版本下拉；仅拉取失败时显示「重新拉取」）+ **Apple构建版本**（应用配了 Apple API 密钥才出现：选中应用后自动从 TestFlight 拉取的构建下拉；仅拉取失败时显示「重新拉取」）
-   - **发布**：**平台多选复选框**、更新说明（中文 / 繁體 / English 三个 tab）、**定时上线时间选择**；**轨道 / Google 发布方式只在勾选 Google Play 时显示**；版本名/versionCode 不再在发布区重复展示（Android 信息行、鸿蒙构建、Apple 构建各自已显示对应版本）
-   - 点「提交」先弹**二次确认**：列出发布平台、轨道、Google 发布方式、发布时间（定时时间或立即发布）、所选鸿蒙 / Apple 构建；「取消」关闭不提交，「确定」才发起（只是提审，上线由各平台审核与定时时间决定）
-   - 同时上传 AAB 与 APK 时，Android 信息的版本行下方自动比对 versionName / versionCode：一致显示绿色；不一致显示黄色差异提示（**只提示，不阻止分别发布**——Google 与国内平台可能用不同的包）
-3. **App状态查询**：各平台已上架版本、审核状态、草稿版本（三行）
+1. **顶部**：当前选中应用信息（名称 / 包名）；右上角「用户管理」（owner，可增删改账号与应用授权）/「我的账号」（其他角色，只能查看并修改自己的密码）
+2. **自适应卡片**
+   - **应用信息**：显示应用名称与包名。构建来源与版本在各行单独展示。
+   - **构建产物**：国内 APK、Google AAB、鸿蒙 APP 独立切换 Jenkins / 本地上传；没配置任务时不显示 Jenkins。鸿蒙另有「华为草稿」；Apple 使用 TestFlight。
+   - **App提审**：按本应用的凭证生成选项，不默认勾选。点击「提交」先核对来源、实际版本、各平台发布方式，再确认。
+3. **App状态查询**：默认选中本应用可查的平台。勾选与提审互不影响，已上架、审核中、待发布和草稿分别展示。
 4. **日志**：发布任务进度与结果（按应用独立；切回正在发布的应用会自动恢复其进度）
 
 ## 发布操作步骤
 
 1. 左侧选择目标 App → 右侧加载应用信息
-2. 在「构建产物」点击 **"选择…"** 上传 APK/AAB → 期间显示等待动画（含上传百分比）→ 自动解析版本名、versionCode、包名校验，并更新 Android 信息与目录里的版本。
-   每次上传后自动清理 `builds/` 下不再被任何应用引用的旧包（同版本重复上传也会在换绑后回收旧文件），
-   防止大文件堆积；刚上传 15 分钟内未绑定的文件与仍被引用（含发布任务在用）的文件不会误删
-3. 要发华为鸿蒙时：选中应用后「华为鸿蒙构建版本」下拉**自动拉取**（拉取失败才出现「重新拉取」按钮；要刷新列表可直接刷新页面），
-   在下拉里选要提审的版本；**留空 = 华为只发 Android 包**
+2. 从 Jenkins 选成功构建，或在「本地上传」点击「上传…」。Android 也支持输入服务端路径。核对包名和内部构建号；APK、AAB 版本不一致只提醒。导入后 APK/AAB 路径可保存到应用目录。
+   - Jenkins 配置和授权见[凭证配置指南](CREDENTIALS_GUIDE.md)。列表先显示任务编号、时间和文件名，再分批读取归档中的版本清单。`#` 是任务编号，并非 `versionCode`。预览失败不等于文件不可下载，选中后仍要完整解析。
+   - 上传或绑定时回收未引用的旧包。APK/AAB 保护期 15 分钟，受管理的鸿蒙临时 APP 保护期 24 小时；目录引用和运行中任务使用的路径不参与清理。文件过期请重选。
+3. 只想准备鸿蒙包时点「仅保存草稿」，无需勾选平台；正式提审才继续下一步。
 4. 确认：
    - **勾选发布平台**（可多选；配了 Apple 密钥的应用含 Apple，「全选」会一并勾上）
    - **更新说明**（三个语言 tab，已按 `release_notes.defaults` 预填，可手工修改）
@@ -337,11 +334,9 @@ dry-run 校验、被手动停止、只存草稿等场景默认静默。判定口
 
 ### 平台多选注意
 
-- 复选框全选/清空按钮在平台列表下方
-- **Apple**：只有该应用配置了可用的 API 密钥（`apple.apps.<包名>.api_key`，或回退顶层 `apple.api_key`）且为数字 App ID 时才出现 Apple 选项；不同开发者账号的 p8 必须按应用分别配置，不能混用。勾选后必须在「Apple构建版本」里选一个 TestFlight 构建，版本号自动取自该构建（「全部」不含 Apple，需显式勾选）
-- **华为 Harmony**：勾选华为并在 Harmony 下拉里选了版本 → 同一任务做两步（有 APK 时先发 Android 包提审，再提交 Harmony）；
-  只发 Harmony（不传 APK）时华为只提交 AGC 上已有的版本
-- 选了 Harmony 版本必须勾选华为；只勾华为但既没 APK 也没选版本会被拦截并提示
+- Web 的「全选」只选本卡片可见平台；清空后点击提交或查询会提示重新选择，**不是全平台**。未配置平台不显示，无可选平台时显示空状态。只有查询配置的 Apple 可以出现在查询卡片而不在提审卡片。
+- Apple 提审需要数字 App ID、完整 API 密钥配置和可用 TestFlight 构建。「全选」会包含可提审的 Apple，不能用选择构建代替勾选平台。
+- 华为共用一个选项。Android、鸿蒙的查询卡片按各自包名配置拆分；只有鸿蒙凭证时不得混入 Android APK。
 - 勾选多个平台时，各平台**并行**执行（不再串行等待）；但**安装包上传有全局并发上限**（见下节），超出的上传会排队
 - 「查询」是**并发**执行的，总耗时约等于最慢的那个平台（不再是各平台相加）；
   苹果的商店页面版本按包名缓存 5 分钟，避免每次查询都抓一次大页面
@@ -349,36 +344,32 @@ dry-run 校验、被手动停止、只存草稿等场景默认静默。判定口
 - Google Play 上传完成后**直接 commit**（不再空等 processing 轮询）；commit 遇到 Google 5xx 时退避重试 3 次（8s/16s），4xx 与超时不重试，避免无意义等待
 - OPPO 提交后**不回查现网版本**：以接口 `errno=0` 返回为受理成功（实测后台生成审核记录有数分钟延迟，回查会把已受理的提交误判为失败）；`app/upd` 原始响应会写入服务日志，便于排查接口参数变更公告
 
-### 华为 Harmony 发布（AGC 已上传构建）
+### 华为鸿蒙：草稿与新包
 
-Harmony 的正式包由开发同学先上传到 AGC「软件包管理」，App发布中枢只负责**选择版本并提交审核**，
-不会重新上传安装包。
+配置 `apps/catalog.json` 的 `huawei_harmony_package`，并在 `huawei.apps` 对应包名下填写 `app_kind: "harmony"`、`app_id`、`client_id`、`client_secret`。Jenkins 的 `app` 任务按需另配。
 
-前提配置：
+| 来源 | 行为 |
+| --- | --- |
+| 华为草稿 | 仅展示已关联软件包的全网草稿。校验包 ID、版本 ID 和版本号后提交，不重新上传。不能从这里枚举所有未关联包。 |
+| Jenkins / 本地上传 | 下载或导入已签名 Release `.app`，校验包名、模块、版本并计算 SHA-256。自动只读比对，再由操作者决定保存或送审。 |
 
-1. `config/credentials.json` 的 `huawei.apps` 为 **Harmony 包名**单独配一条，带 `app_kind: "harmony"` 与该应用的 `app_id`
-2. `apps/catalog.json` 的应用里配置 `huawei_harmony_package`（Harmony 包名，与 Android 的 `package_name` 不同）
+**比对规则**：低于在架构建号、审核中、待上架或状态不一致时拦截。已验证的同文件同草稿关联可直接复用；仅版本相同不能证明文件相同，需明确选择沿用草稿还是重新上传。进程重启后不依赖旧的摘要记录。不同版本要确认覆盖；执行和绑定前再次核对，变化时中止。
 
-发布行为：
+**仅保存草稿是写操作**：只处理鸿蒙软件包，不设置定时、不更新文案、不送审、不连带其他平台。上传后绑定、轮询编译并回读正式草稿验包；有历史记录，跳过发布通知与飞书表格。超时或取消不保证回滚已完成的绑定，应先核对后台再重试。
 
-- 下拉列出 `版本名 / versionCode / 构建版本`，按 versionCode 倒序；选中应用时自动拉取，拉取失败才显示「重新拉取」（要刷新列表可直接刷新页面）
-- 提交前用 `app-info` 核对 AGC 当前版本，与所选版本不一致直接报错——`app-submit` 只能提交当前版本，接口不支持指定 packageId
-- 提交参数：`releaseType=1`（全网）+ `releasePhase=0`；填了「定时上线」会带 `releaseTime`（+0800），留空则审核通过立即上架
-- 与 Android 华为包的关系：
-  - 有 APK + 选了版本 → Android 包上传提审 + Harmony 提交审核，两步都做
-  - 没有 APK + 选了版本 → 只提交 Harmony（不需要本机安装包）
-  - 有 APK + 没选版本 → 只发 Android 包
-  - 两步中一步失败时，任务会明确提示「另一部分已提交成功，请勿重复提交」
+**正式提审**：勾选华为。选 APK 和鸿蒙会依次处理 Android、鸿蒙；只发鸿蒙时不选 APK。新包核对完成后才调用 `app-submit`，有定时时间时传 `releaseTime`。若一端已成功，不要整单重发。
+
+**验证边界**：已验证构建读取、导入、包内版本解析和华为只读比对；新包上传、绑定及提审经过模拟测试，未完成真实端到端验证。首次联调建议用授权测试应用，先核对草稿再决定是否正式送审。普通服务切换到 8099 端口不会自动变成只读预览。隔离预览必须另行禁用写接口、禁用飞书并隔离目录、历史、日志及构建文件。
 
 ### 苹果 App Store 发布（TestFlight 已上传构建）
 
-和 Harmony 一样，本系统**不参与打包/上传 ipa**：ipa 由 Xcode / Transporter / CI 传到 App Store Connect，
+本系统**不参与打包/上传 ipa**：ipa 由 Xcode / Transporter / CI 传到 App Store Connect，
 这里只拉取已上传的构建并提交审核。
 
 前提配置：
 
 1. `config/credentials.json` 的 `apple.api_key` 配 `issuer_id` / `key_id` / `private_key_path`（`.p8` 绝对路径）
-2. `apple.apps` 配该应用的数字 App ID（如 `1671595666`）；发布不能用 bundleId
+2. `apple.apps` 配该应用的数字 App ID（如 `1234567890`）；发布不能用 bundleId
 3. API Key 角色为 **App Manager**，构建需处理完成（`processingState=VALID`）
 
 发布行为：
@@ -393,12 +384,11 @@ Harmony 的正式包由开发同学先上传到 AGC「软件包管理」，App�
   |---|---|---|
   | 跟随「定时上线」时间（默认） | 选了时间 → `SCHEDULED` + `earliestReleaseDate`；没选 → `AFTER_APPROVAL` | 与其他平台同一时间上线 |
   | 立即上线 | `AFTER_APPROVAL` | 忽略「定时上线」时间，审核通过后立即上线 |
-  | 手动发布 | `MANUAL` | 审核通过后停在「待开发者发布」，需在 App Store Connect 手动点发布（状态卡显示「审核通过，待发布」） |
+  | 手动发布 | `MANUAL` | 待开发者发布时可用状态卡「立即发布」或到 App Store Connect 发布 |
 
   > `releaseType` 的合法值只有 `MANUAL` / `AFTER_APPROVAL` / `SCHEDULED`。「审核通过后自动上线」在接口里叫 **`AFTER_APPROVAL`**；看板内部/接口参数里仍写作 `AUTOMATIC`，提交时由适配器翻译，直接写 `AUTOMATIC` 会被苹果拒（409 `ENTITY_ERROR.ATTRIBUTE.TYPE`）。
 
-  确认弹窗里仅当 Apple 行为与其他平台不同（立即上线且选了定时时间 / 手动发布）时才列出「Apple 发布方式」一行。
-- 一个平台都不勾时默认发全部已配平台；选了苹果构建则 Apple 一并提交，也可显式勾选 Apple
+  确认弹窗始终单列 Apple 发布方式。仅选 Google 和/或 Apple 时隐藏统一发布时间；与国内平台混选时，其他平台的时间单列。
 - 状态查询：配置密钥后走 `GET /v1/apps/{数字ID}/appStoreVersions`，返回版本与审核状态
   （`待送审` / `等待审核` / `审核中` / `审核通过，待发布` / `被拒绝`），在状态卡与分享图中和华为/Google 等平台同款展示；
   未配密钥时回退 iTunes Lookup + 页面解析，只能显示线上版本
@@ -415,7 +405,7 @@ Harmony 的正式包由开发同学先上传到 AGC「软件包管理」，App�
 
 **全局上传并发上限**（`board.json` 顶层，默认 2，可设 1~6，改完需重启）：
 
-```json
+```text
 "upload_concurrency": 2
 ```
 
@@ -490,7 +480,7 @@ Content-Type: application/json
 {"app_id": "example-app"}
 ```
 
-返回：
+`platform` 可传逗号分隔的已配置平台，省略或 `all` 表示本应用可查平台。显式空字符串或未配置的平台会被拒绝。返回示例：
 
 ```json
 {
@@ -498,8 +488,7 @@ Content-Type: application/json
   "package": "com.example.app",
   "statuses": [
     {"platform": "google", "state": "published", "live_version_names": ["100 (1.0.0)"], "draft_version_names": ["101 (1.0.1)"], "reviewing_version_names": [], "review_message": "production:草稿未送审"},
-    {"platform": "xiaomi", "state": "published", "live_version_names": ["4.6.0"]},
-    ...
+    {"platform": "xiaomi", "state": "published", "live_version_names": ["4.6.0"]}
   ]
 }
 ```
@@ -517,10 +506,12 @@ Apple 状态说明：应用配置了 API 密钥且 `apps` 里是数字 App ID �
 不显示按钮。
 
 华为状态说明：`huawei_android` / `huawei_harmony` 卡片在 `state=pending`（releaseState=3，
-待上架/预约上架）时会出现 **「立即上线」** 按钮（仅 admin），点击后调用
+待上架/预约上架）时会出现 **「立即上线」** 按钮（owner / publisher），点击后调用
 `POST /api/release-now`（`platform=huawei` 或 `huawei_harmony`），后端走
 `PUT /api/publish/v2/on-shelf-time`（`changeType=2`）把预约上架改成审核通过立即上架；
 HarmonyOS 用凭证里的 `app_id`（不走 Android 的 `appid-list`）。
+
+华为立即上线、Apple 立即发布、Google 全量发布成功受理后，客户端只重查本次操作的平台，最多 6 次（依次等待 0、3、5、10、15、30 秒，另计接口耗时），其他卡片保持不变。同步期间不显示重复操作按钮。超时后手动查询；切换应用或主动查询会使旧响应失效。
 
 **待发布版本单独成行**：状态卡与分享图都有「待发布」行，显示审核通过但还没上线的
 那个版本（如鸿蒙 `已上架 2.2.1 / 待发布 2.3.0`），不再把已上架版本的上架时间当成
@@ -542,7 +533,7 @@ POST /api/publish
 Content-Type: application/json
 
 {
-  "app_id": "philps-easykey-plus",
+  "app_id": "example-app",
   "platform": "xiaomi,oppo",
   "dry_run": false,
   "version_name": "1.0.1",
@@ -553,15 +544,13 @@ Content-Type: application/json
     "zh-TW": "1. 修復已知問題並優化產品體驗；",
     "en-US": "1. Fix known issues and optimize product experience;"
   },
-  "harmony_version": {"version_name": "2.2.1", "version_code": 1000395, "version_id": "..."},
-  "apple_build": {"build_id": "abc-123", "version_name": "4.19.1", "build_number": "219"},
   "online_time": "2026-09-01T10:00"
 }
 ```
 
-- `platform`：逗号分隔多个；`"all"` = 全部已配平台（不含 Apple；但传了 `apple_build` 时 Apple 也会带上）
+- `platform`：逗号分隔，推荐显式列出。省略或 `all` 为本应用可提审平台（Apple 仅在传 `apple_build` 时加入）；显式空字符串或未配置的平台被拒绝。网页从不把空选转换成 `all`。
 - `release_notes_l10n`：多语言更新说明，键用 `zh-CN` / `zh-TW` / `en-US`，提交时自动映射（Google `zh-TW`，Apple `zh-Hant`）
-- `harmony_version`：华为 Harmony 要提审的 AGC 已上传版本（取自 `/api/harmony/versions`）；不传则华为只发 Android 包
+- `harmony_version`：原样使用已选正式草稿（含 `version_id`、`package_id`）或导入结果（含 `artifact_path`、`sha256`）。新包还须附 `harmony_plan` 和 `harmony_action`。不传则华为只发 Android。仅保存鸿蒙草稿请走独立接口，不要使用 `auto_review=false` 调用本接口。
 - `apple_build`：苹果要提审的 TestFlight 构建（取自 `/api/apple/builds`，`{build_id, version_name, build_number}`）；不传则按 `version_name` 自动匹配构建
 - `apple_release_type`：Apple 发布方式，`AUTOMATIC`（默认，审核通过立即上线，下发接口时翻译为 `AFTER_APPROVAL`）/ `SCHEDULED`（定时，需同时传 `online_time`）/ `MANUAL`（审核通过后手动发布）；不传时沿用上一版在 App Store Connect 的设置
 - `online_time`：ISO 格式时间（`YYYY-MM-DDTHH:MM`），留空=立即
@@ -594,19 +583,39 @@ GET /api/tasks/{task_id}
 GET /api/apps
 ```
 
+每个可见应用包含 `query_platforms`、`publish_platforms`、`apple_ready`、`huawei_android_ready`、`harmony_ready`；有发布授权时还可包含 `jenkins_kinds`。下方 `/api/platforms` 是平台注册表，不表示每个应用都配置了所有平台。
+
 ### 获取平台列表
 
 ```http
 GET /api/platforms
 ```
 
-### 获取华为 Harmony 可提审版本
+### 导入 Jenkins / 本地构建
+
+以下操作需发布权限和应用授权。Jenkins 登录信息只在服务端保存。每次选择使用归档记录 ID，不接受客户端指定的下载 URL。
+
+| 请求 | 输入与返回 |
+| --- | --- |
+| `GET /api/jenkins/builds?app_id=example-app&kind=apk` | `kind` 为 `apk`、`aab` 或 `app`。`builds[]` 含 `id`、`number`、`timestamp`（毫秒）、`job`、`file_name`。可重复传 `preview=<id>`，每批最多 5 个，成功时补充 `version_name`、`version_code`。 |
+| `POST /api/jenkins/download` | JSON：`app_id`、`kind`、`id`。重新核对归档后下载到服务端，返回 `artifact` 及导入结果。 |
+| `POST /api/build/upload?app_id=example-app` | multipart：`type` 与 `file`，扩展名须匹配。鸿蒙必须传应用 ID。两种来源单包上限 2 GiB。 |
+
+导入结果含 `ok`、`type`、`name`、`path`；APK/AAB 另含 `meta`，鸿蒙另含 `harmony_version`。选包并不等于已上传至应用商店。
+
+### 鸿蒙只读核对与仅保存草稿
+
+1. `POST /api/harmony/plan`：JSON 传 `app_id` 和导入返回的 `harmony_version`。返回 `plan`，含当前草稿及在架构建号。`mode=choose` 须人工选择，`reuse` 沿用，`upload` 上传。确认时重新查询，不复用选包时的旧结果。
+2. `POST /api/harmony/draft`：**真实写入**。传 `app_id`、`platform: "huawei"`、`auto_review: false`、`harmony_version`、完整的 `harmony_plan` 以及 `harmony_action`（`reuse` 或 `upload`）。不可混入 APK、AAB、Apple 构建或其他平台。返回 `task_id`，按任务接口轮询。`harmony_draft_only=true` 的成功任务并非送审成功。
+3. 如需正式送审，重新核对后用 `/api/publish`，不要把草稿专用标记发到发布接口。
+
+### 获取华为 Harmony 版本记录
 
 ```http
 GET /api/harmony/versions?app_id=kaadas-smart
 ```
 
-从 AGC「软件包管理」拉取该应用已上传的构建（按 versionCode 倒序）：
+返回已创建的发布版本及其关联包（按 versionCode 倒序），不是官网软件包仓库。页面只选 `state=7`、`release_type=1` 且有 `package_id` 的正式草稿：
 
 ```json
 {
@@ -614,7 +623,7 @@ GET /api/harmony/versions?app_id=kaadas-smart
   "package_name": "com.kaadas.lock",
   "versions": [
     {"version_name": "2.2.1", "version_code": 1000395, "build_version": "...",
-     "version_id": "...", "state": 4, "release_type": 1, "update_time": "..."}
+     "version_id": "...", "package_id": "...", "state": 7, "release_type": 1, "update_time": 1700000000000}
   ]
 }
 ```
@@ -660,7 +669,7 @@ Content-Type: application/json
 ### 发布任务列表
 
 ```http
-GET /api/tasks            # {running: [...], history: [...](历史永久保留；接口最多返回最新 500 条)}
+GET /api/tasks            # {running: [...], history: [...]}（历史永久保留；接口最多返回最新 500 条）
 GET /api/tasks?light=1    # 只返回 {running: [...]}，供前端侧栏「运行中」角标轻量轮询
 ```
 

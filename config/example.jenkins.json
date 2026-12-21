@@ -1,0 +1,15 @@
+{
+  "enabled": false,
+  "base_url": "https://jenkins.example.com",
+  "username": "",
+  "api_token": "",
+  "build_limit": 20,
+  "timeout": 30,
+  "jobs": {
+    "example-app-id": {
+      "apk": "mobile/android-release",
+      "aab": "mobile/android-release",
+      "app": "mobile/harmony-release"
+    }
+  }
+}

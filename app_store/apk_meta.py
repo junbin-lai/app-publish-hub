@@ -218,6 +218,11 @@ def parse_aab(path: str) -> Dict[str, Any]:
     except Exception as e:
         raise StoreError(f"AAB 读取失败: {e}")
 
+    return parse_aab_manifest(mani)
+
+
+def parse_aab_manifest(mani: bytes) -> Dict[str, Any]:
+    """完整 AAB 与 Jenkins 分段预览共用同一套清单解析。"""
     try:
         # 顶层是包装消息：field 1 embedded 才是真实的 XmlNode
         tag, i = _varint(mani, 0)

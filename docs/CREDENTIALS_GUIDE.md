@@ -3,6 +3,24 @@
 `config/credentials.json`（本地私有，gitignore 排除）集中存放各平台凭证。
 **多应用**时用 `apps` 键按包名映射凭证（优先于顶层字段）。
 
+## 为什么不同应用显示的平台不同？
+
+Web 根据应用目录中的 `package_name` 匹配各商店 `apps` 下的条目。**配置了 `apps` 就按映射判断**；其他应用的凭证不会让本应用出现该按钮。部分适配器仍支持未定义 `apps` 时使用顶层凭证，多应用部署建议显式映射。配置是否完整不等于远端认证一定成功。
+
+- `query_only` 应用不提供提审平台。Apple 可仅配置查询标识；发布还需要数字 App ID、issuer ID、key ID 和私钥路径。应用宝需要顶层账号密钥及对应的应用 ID。
+- 鸿蒙单独匹配 `huawei_harmony_package`，凭证需含 `app_kind: "harmony"`、`app_id`、`client_id` 和 `client_secret`。同一应用的华为 Android 与鸿蒙共用一个华为勾选项，查询结果可拆成两张卡片。
+- 新增平台后刷新页面。若没看到按钮，先查该包名的凭证及账号授权，而非 Jenkins 任务。提审和查询的「全选」仅操作各自可见的选项。
+
+## Jenkins 只读构建来源（可选）
+
+1. 让 Jenkins 为成功构建归档实际安装包，给发布中枢专用账号授予相应任务读取和归档下载权限，无需构建、管理或删除权限。优先使用 HTTPS；HTTP 不加密账号、令牌和文件。
+2. 服务端首次配置时复制 [example.jenkins.json](../config/example.jenkins.json) 为 `config/jenkins.json`，**已有配置不要覆盖**。用 VS Code 等保存为 UTF-8 纯文本 JSON，不能是 RTF。可用 `APPSTORE_JENKINS_CONFIG` 指向独立配置路径。
+3. 设置 `enabled: true`、`base_url`（Jenkins 根地址，不含 `/login`、`/job` 或查询参数）、`username`、`api_token`。令牌不应出现在前端、聊天或 Git；Unix 下执行 `chmod 600 config/jenkins.json`。自定义路径也要自行排除版本控制。
+4. `jobs` 的键是应用目录 **id**，不是包名。每个 `apk` / `aab` / `app` 值填任务名，文件夹用 `目录/任务`；可共用任务，缺哪种归档就省略对应键。只配置实际使用的应用。Apple 仍走 TestFlight。
+5. `build_limit` 默认 20，范围 1–100；在最近 100 次记录内按成功且有对应文件的构建编号计数。`timeout` 默认 30 秒，范围 1–120 秒。保存后刷新页面；修改环境变量须重启服务。
+
+**排障**：没有 Jenkins 入口先查启用开关、配置格式和任务映射；有入口却没有版本，查任务名、成功记录和归档保留策略。401/403 检查服务账号权限；无法分段读取时可先按编号选择，再以完整包解析结果为准。未配置 Jenkins 不影响手动上传。
+
 ## 通用结构
 
 ```json
@@ -43,17 +61,17 @@
 App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` → `1234567890`。
 只查询时用 bundleId（如 `com.example.app`）也可以；**发布必须配数字 ID 和该账号的 api_key**。
 
-```json
+```text
 "apple": {
   "country": "cn",
   "apps": {
-    "com.kaidishi.lock": 1155786023,
+    "com.kaidishi.lock": 1234567890,
     "com.motorola.security": {
       "app_id": 1234567890,
       "api_key": {
         "issuer_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-        "key_id": "NPLV7ZY2R5",
-        "private_key_path": "/Users/you/keys/app_stores/AuthKey_NPLV7ZY2R5.p8"
+        "key_id": "EXAMPLEKEY",
+        "private_key_path": "/Users/you/keys/app_stores/AuthKey_EXAMPLEKEY.p8"
       }
     }
   }
@@ -67,7 +85,7 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 
 ### 小米应用商店
 
-```json
+```text
 "xiaomi": {
   "apps": {
     "com.example.app": {
@@ -84,7 +102,7 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 
 ### OPPO 软件商店
 
-```json
+```text
 "oppo": { "apps": { "com.android.pkg": { "client_id": "19位", "client_secret": "..." } } }
 ```
 
@@ -93,7 +111,7 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 
 ### vivo 应用商店
 
-```json
+```text
 "vivo": { "apps": { "com.android.pkg": { "access_key": "", "access_secret": "" } } }
 ```
 
@@ -101,7 +119,7 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 
 ### 荣耀应用市场
 
-```json
+```text
 "honor": { "apps": { "com.android.pkg": { "client_id": "", "client_secret": "" } } }
 ```
 
@@ -109,7 +127,7 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 
 ### 华为 AppGallery（重点注意）
 
-```json
+```text
 "huawei": {
   "apps": {
     "com.android.pkg": {
@@ -132,11 +150,11 @@ App Store 链接里的数字 ID：`https://apps.apple.com/cn/app/id1234567890` �
 
 ### 多应用示例（华为）
 
-```json
+```text
 "huawei": {
   "apps": {
     "com.example.app": { "client_id": "...1", "client_secret": "...", "app_id": "100000001" },
-    "com.kaidishi.lock":       { "client_id": "...2", "client_secret": "...", "app_id": "100038281" },
+    "com.kaidishi.lock":       { "client_id": "...2", "client_secret": "...", "app_id": "1234567890" },
     "com.kaadas.lock":         { "client_id": "...3", "client_secret": "...", "app_id": "100000002", "app_kind": "harmony" }
   }
 }

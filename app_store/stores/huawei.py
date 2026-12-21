@@ -20,11 +20,15 @@ import time
 import urllib.parse
 from typing import Any, Dict, List, Tuple
 
-from ..base import StoreAdapter, StoreError
+from ..base import StoreAdapter, StoreError, TaskKilledError
+from ..harmony_meta import read_harmony_meta
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, short_schedule, utcnow_iso
 from ..upload_progress import ProgressFile, make_multipart_monitor
 
 _DOMAIN = "https://connect-api.cloud.huawei.com"
+# 仅信任本进程实际上传且回读核验成功的绑定；重启或切包后退回人工确认。
+_verified_drafts = {}
+_draft_lock = threading.Lock()
 
 
 def _agc_time_utc8(text: Any):
@@ -131,7 +135,7 @@ class HuaweiAdapter(StoreAdapter):
             "Authorization": "Bearer " + self._token(pkg, force_refresh=force_refresh),
         }
 
-    def _get(self, path: str, params: dict, pkg: str) -> dict:
+    def _get(self, path: str, params: dict, pkg: str, *, pending_codes=()) -> dict:
         import requests
         r = requests.get(_DOMAIN + path, params=params, headers=self._headers(pkg), timeout=30)
         if r.status_code == 401:
@@ -139,6 +143,8 @@ class HuaweiAdapter(StoreAdapter):
             r = requests.get(_DOMAIN + path, params=params,
                              headers=self._headers(pkg, force_refresh=True), timeout=30)
         d = self._parse_json(r, path)
+        if d.get("ret", {}).get("code") in pending_codes:
+            return d
         if d.get("ret", {}).get("code") != 0:
             raise StoreError("华为 " + path + ": " + str(d))
         return d
@@ -453,9 +459,147 @@ class HuaweiAdapter(StoreAdapter):
                   reverse=True)
         return rows
 
+    @staticmethod
+    def _check_harmony_file(sel: dict, pkg: str) -> str:
+        path = sel.get('artifact_path')
+        if not path or not os.path.isabs(path) or not os.path.isfile(path) or not path.lower().endswith('.app'):
+            raise StoreError('鸿蒙 APP 文件不可用，请重新选择构建')
+        expected = str(sel.get('sha256') or '').lower()
+        digest = hashlib.sha256()
+        with open(path, 'rb') as src:
+            for chunk in iter(lambda: src.read(1024 * 1024), b''):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise StoreError('鸿蒙 APP 的 SHA-256 不一致，请重新选择构建')
+        meta = read_harmony_meta(path)
+        if (meta['package_name'] != pkg or sel.get('package_name', pkg) != pkg or
+                meta['version_name'] != sel.get('version_name') or
+                str(meta['version_code']) != str(sel.get('version_code'))):
+            raise StoreError('鸿蒙 APP 包名或版本与选定构建不一致，已停止上传')
+        return expected
+
+    def harmony_plan(self, pkg, selected):
+        """只读比对正式版本。版本号相同并不能证明文件相同。"""
+        app_id = str(self._cred_for(pkg).get('app_id') or '')
+        info = self._get('/api/publish/v3/app-info', {'appId': app_id}, pkg).get('appInfo') or {}
+        state = info.get('releaseState')
+        if state in (3, 4, 5, 12):
+            raise StoreError('华为鸿蒙已有审核中或待上架版本，不能重复提交或覆盖草稿')
+        if state not in (0, 1, 7, 8, 11, 13):
+            raise StoreError('华为当前版本状态无法确认，请先在开发者后台核对')
+        rows = [r for r in self.list_harmony_versions(pkg) if r['release_type'] == 1]
+        active = [r for r in rows if r['state'] in (3, 4, 5, 12)]
+        if active:
+            raise StoreError('存在审核中或待上架的鸿蒙正式版本，请勿重复操作')
+        codes = [r['version_code'] for r in rows if r['state'] == 0]
+        codes.append(info.get('onShelfVersionCode'))
+        if state == 0:
+            codes.append(info.get('versionCode'))
+        try:
+            live_code = max(int(c or 0) for c in codes)
+            selected_code = int(selected['version_code'])
+        except (ValueError, KeyError, TypeError):
+            raise StoreError('无法确认鸿蒙构建号，请刷新后重试')
+        if selected_code < live_code:
+            raise StoreError(f'所选鸿蒙构建号 {selected_code} 低于线上 {live_code}，已拦截')
+        version_id = str(info.get('versionId') or '')
+        drafts = [r for r in rows if r['state'] == 7]
+        if len(drafts) > 1 or (drafts and (state != 7 or not version_id or drafts[0]['version_id'] != version_id)):
+            raise StoreError('华为草稿与版本列表不一致，请刷新核对后重试')
+        draft = drafts[0] if drafts else {}
+        if state == 7 and info.get('versionCode') and (not draft.get('package_id') or
+                str(draft.get('version_code')) != str(info['versionCode']) or
+                draft.get('version_name') != info.get('versionNumber')):
+            raise StoreError('华为草稿正在变化或未同步，无法安全确认软件包')
+        package_id = draft.get('package_id', '')
+        same = bool(package_id and str(draft['version_code']) == str(selected_code)
+                    and draft['version_name'] == selected.get('version_name'))
+        with _draft_lock:
+            digest = _verified_drafts.get((app_id, pkg, version_id, package_id))
+        mode = 'upload'
+        if same:
+            mode = 'reuse' if digest and digest == selected.get('sha256') else 'choose'
+        return dict(mode=mode, version_id=version_id, package_id=package_id, state=state,
+                    version_name=draft.get('version_name', ''), version_code=draft.get('version_code'),
+                    live_code=live_code, updated=str(info.get('updateTime') or ''))
+
+    def _confirm_plan(self, pkg, selected, metadata):
+        plan = self.harmony_plan(pkg, selected)
+        if plan != metadata.get('harmony_plan'):
+            raise StoreError('华为草稿或版本状态已变化，请重新核对并确认')
+        action = metadata.get('harmony_action')
+        if action not in ('upload', 'reuse') or plan['mode'] not in ('choose', action):
+            raise StoreError('请明确选择沿用华为草稿或上传所选鸿蒙包')
+        return plan
+
+    def _upload_harmony(self, app_id, pkg, path, digest, metadata):
+        """上传到 AGC 下发的 OBS URL，再用本次返回的 objectId 绑定正式版本。"""
+        import requests
+        step = metadata.get('_step_cb')
+        filename = os.path.basename(path)
+        length = os.path.getsize(path)
+        if step:
+            step('获取鸿蒙 APP 上传地址…')
+        response = self._get('/api/publish/v2/upload-url/for-obs', {
+            'appId': app_id, 'fileName': filename, 'contentLength': length,
+            'releaseType': 1, 'sha256': digest,
+        }, pkg)
+        info = response.get('urlInfo') or {}
+        url = info.get('url') or ''
+        target = urllib.parse.urlsplit(url)
+        if (target.scheme != 'https' or not (target.hostname or '').endswith('.myhuaweicloud.com')
+                or target.username is not None or info.get('method') != 'PUT'
+                or not info.get('objectId') or not isinstance(info.get('headers'), dict)):
+            raise StoreError('华为返回的 OBS 上传地址或参数不符合要求，已停止')
+        headers = requests.structures.CaseInsensitiveDict(info['headers'])
+        headers.setdefault('Content-Type', 'application/octet-stream')
+        headers['Content-Length'] = str(length)
+        if step:
+            step('上传鸿蒙 APP…')
+        # OBS 使用自己的签名头，绝不发送 Connect API 的 OAuth 头，也不允许重定向。
+        try:
+            with ProgressFile(path, length, metadata.get('_progress_cb')) as stream:
+                result = requests.put(url, headers=headers, data=stream, timeout=300, allow_redirects=False)
+                if result.status_code != 200 or stream.tell() != length:
+                    raise StoreError(f'鸿蒙 APP 上传未完成（HTTP {result.status_code}），未绑定草稿')
+        except requests.RequestException as exc:
+            raise StoreError(f'鸿蒙 APP 上传异常（{type(exc).__name__}），未绑定草稿') from None
+        if step:
+            step('已上传文件，绑定前再次检查华为草稿…')
+        self._confirm_plan(pkg, metadata['harmony_version'], metadata)
+        if step:
+            step('将鸿蒙 APP 绑定到正式发布草稿…')
+        bound = self._put('/api/publish/v3/app-package-info', pkg,
+                          query={'appId': app_id, 'releaseType': 1, 'releasePhase': 0},
+                          body={'fileName': filename, 'objectId': info['objectId']})
+        package_id = str(bound.get('packageId') or '').strip()
+        if not package_id:
+            raise StoreError('华为未返回绑定后的 packageId，未提交审核，请核对草稿')
+        return package_id
+
+    def _wait_harmony_compile(self, app_id, pkg, package_id, step):
+        pending = (204144719, 204144727)
+        for attempt in range(31):
+            if step:
+                step(f'等待鸿蒙软件包解析（{attempt + 1}/31）…')
+            data = self._get('/api/publish/v3/package/compile/status',
+                             {'appId': app_id, 'pkgIds': package_id}, pkg, pending_codes=pending)
+            if data['ret']['code'] not in pending:
+                states = [s for s in data.get('pkgStateList') or [] if str(s.get('pkgId')) == package_id]
+                if len(states) != 1:
+                    raise StoreError('华为未返回目标鸿蒙软件包的唯一编译状态，未提审')
+                status = states[0].get('successStatus')
+                if type(status) is int and status == 0:
+                    return
+                if type(status) is not int or status != 1:
+                    raise StoreError(f"华为鸿蒙软件包解析失败或状态未知：{states[0].get('errorCode', status)}，未提审")
+            if attempt < 30:
+                time.sleep(10)
+        raise StoreError('华为鸿蒙软件包解析超时，已绑定但未提审，请核对草稿后再操作')
+
     def _publish_harmony(self, release: Release, cred: dict, pkg: str,
                          dry_run: bool = False) -> SubmitResult:
-        """HarmonyOS 发布：包已在 AGC 软件包管理里，这里只做「提交发布（送审）」。
+        """HarmonyOS 发布：上传新 APP 并核对草稿，或提交已有的 AGC 版本。
 
         注意：AGC 的 app-submit 提交的是该应用当前配置的版本，接口没有「指定 packageId」
         参数；因此这里会先用 app-info 核对当前版本与所选版本是否一致，不一致直接报错，
@@ -471,22 +615,63 @@ class HuaweiAdapter(StoreAdapter):
         if not sel_name and sel_code in (None, ""):
             raise StoreError("华为 Harmony 发布前请先在下拉里选择要提交的构建版本")
 
+        upload = 'artifact_path' in sel or 'sha256' in sel
+        if upload:
+            if cred.get('app_kind') != 'harmony':
+                raise StoreError('上传鸿蒙 APP 必须配置鸿蒙应用凭证')
+            digest = self._check_harmony_file(sel, pkg)
         if dry_run:
             return SubmitResult(self.platform, True,
                                 f"华为 Harmony: dry-run 通过（待提交 {sel_name or sel_code}）",
                                 state=AuditState.DRAFT)
 
+        draft_only = release.metadata.get('harmony_draft_only') is True
+        package_id = str(sel.get('package_id') or '')
+        if upload:
+            plan = self._confirm_plan(pkg, sel, release.metadata)
+            if release.metadata['harmony_action'] == 'reuse':
+                package_id = plan['package_id']
+                if scb: scb('沿用华为当前草稿，不上传文件')
+            else:
+                try:
+                    package_id = self._upload_harmony(app_id, pkg, sel['artifact_path'], digest, release.metadata)
+                    if scb: scb('已绑定华为草稿，尚未提审')
+                    self._wait_harmony_compile(app_id, pkg, package_id, scb)
+                except TaskKilledError:
+                    raise
+                except Exception as exc:
+                    raise StoreError(f'鸿蒙未提审：{exc}。重试前请先核对华为草稿，避免重复上传') from exc
         if scb: scb("核对 AGC 当前版本…")
         info = self._get("/api/publish/v3/app-info", {"appId": app_id}, pkg)
         ai = info.get("appInfo") or {}
         cur_name = str(ai.get("versionNumber") or "")
         cur_code = ai.get("versionCode")
-        if (sel_name and cur_name and sel_name != cur_name) or \
-           (sel_code not in (None, "") and cur_code not in (None, "") and int(sel_code) != int(cur_code)):
+        if (sel_name and sel_name != cur_name) or \
+           (sel_code not in (None, "") and str(sel_code) != str(cur_code)):
             raise StoreError(
                 f"所选版本与 AGC 当前待发布版本不一致（所选 {sel_name or '?'}/{sel_code if sel_code is not None else '?'}，"
                 f"AGC 当前 {cur_name or '?'}/{cur_code if cur_code is not None else '?'}）。"
                 "app-submit 只能提交 AGC 当前版本，请先在软件包管理里把该版本设为当前版本，或选择与之匹配的版本")
+
+        version_id = str(sel.get('version_id') or '')
+        if upload or package_id:
+            current_id = str(ai.get('versionId') or '')
+            if (not upload and version_id != current_id) or (upload and release.metadata['harmony_action'] == 'reuse' and plan['version_id'] != current_id):
+                raise StoreError('当前草稿已改变，请重新选择')
+            version_id = current_id
+            rows = [row for row in self.list_harmony_versions(pkg) if row['version_id'] == version_id]
+            if (not version_id or ai.get('releaseState') != 7 or len(rows) != 1 or
+                    rows[0]['state'] != 7 or rows[0]['release_type'] != 1 or
+                    rows[0]['package_id'] != package_id or rows[0]['version_name'] != sel_name or
+                    str(rows[0]['version_code']) != str(sel_code)):
+                raise StoreError('华为正式草稿与所选鸿蒙软件包 ID 或版本不一致，未提审，请核对草稿')
+        if upload and release.metadata['harmony_action'] == 'upload':
+            with _draft_lock:
+                _verified_drafts[(app_id, pkg, version_id, package_id)] = digest
+        if draft_only:
+            text = '已保存鸿蒙软件包至华为草稿' if release.metadata.get('harmony_action') == 'upload' else '已沿用华为现有草稿，未重新上传'
+            return SubmitResult(self.platform, True, f'{text}：{cur_name}（{cur_code}），未提交审核',
+                                remote_reference=version_id, state=AuditState.DRAFT)
 
         body: Dict[str, Any] = {"releaseType": 1, "releasePhase": 0}
         online_time = (release.metadata or {}).get("online_time")
@@ -494,13 +679,18 @@ class HuaweiAdapter(StoreAdapter):
             # 定时发布：前端传的是本地时间（yyyy-MM-ddTHH:mm），转成华为要求的 UTC 格式
             body["releaseTime"] = self._to_utc(online_time)
         if scb: scb(f"提交发布 {sel_name or cur_name}…")
-        self._post("/api/publish/v3/app-submit", pkg, query={"appId": app_id},
-                   body=body, extra_headers={"appId": app_id})
+        try:
+            self._post("/api/publish/v3/app-submit", pkg, query={"appId": app_id},
+                       body=body, extra_headers={"appId": app_id})
+        except TaskKilledError:
+            raise
+        except Exception as exc:
+            raise StoreError(f'鸿蒙草稿已核对，送审未确认成功：{exc}。请先查询审核状态，不要重复上传') from exc
         if scb: scb("已提交审核")
         return SubmitResult(
             self.platform, True,
             f"华为 Harmony: 已提交 {sel_name or cur_name}（versionCode {sel_code if sel_code is not None else cur_code}）审核",
-            remote_reference=str(sel.get("version_id") or ""),
+            remote_reference=version_id,
             state=AuditState.SUBMITTED,
             raw={"app_id": app_id, "submitted": body},
         )
@@ -520,13 +710,15 @@ class HuaweiAdapter(StoreAdapter):
 
     # ---------- 发布 ----------
     def publish(self, release: Release, dry_run: bool = False) -> SubmitResult:
-        """华为发布：Android APK 上传提审 / Harmony 提交 AGC 已有版本，两者可同时进行。"""
+        """华为发布：Android APK 上传提审 / Harmony 新包或已有草稿，可同时选择。"""
         md = release.metadata or {}
         # 只有显式选了 AGC 构建版本才走 Harmony 提审
         # （Harmony 应用信息在 catalog 的 huawei_harmony_package，包名与 Android 不同）
         harmony_pkg = str(md.get("harmony_package") or "").strip() if md.get("harmony_version") else ""
         do_harmony = bool(harmony_pkg)
         do_android = bool(release.apk_path)
+        if md.get('harmony_draft_only') and (do_android or not do_harmony or not md['harmony_version'].get('artifact_path')):
+            raise StoreError('仅保存草稿必须单独选择鸿蒙 APP')
         if do_android:
             try:
                 do_android = self._cred_for(release.package_name).get("app_kind", "android") != "harmony"
@@ -551,7 +743,6 @@ class HuaweiAdapter(StoreAdapter):
                                  ("（另一部分已提交成功，请勿重复提交）" if parts else ""))
             return SubmitResult(self.platform, True, "；".join(parts), state=AuditState.SUBMITTED)
         if do_harmony:
-            # Harmony 包已在 AGC 软件包管理里，发布流程=选择版本 + 提交发布（送审）
             return self._publish_harmony(release, self._cred_for(harmony_pkg), harmony_pkg,
                                          dry_run=dry_run)
         if do_android:

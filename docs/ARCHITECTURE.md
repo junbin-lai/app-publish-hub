@@ -16,16 +16,25 @@ Registry (registry.py) -- 按平台名惰性加载适配器
          +-- OPPOAdapter   (stores/oppo.py)    ready  (publish+query+定时)
          +-- VivoAdapter   (stores/vivo.py)    ready  (publish+query+定时)
          +-- HonorAdapter  (stores/honor.py)   ready  (publish+query+定时)
-         +-- HuaweiAdapter (stores/huawei.py)  ready  (publish+query+定时)
++-- HuaweiAdapter (stores/huawei.py)  ready  (publish+query+定时)
+         +-- QQAdapter     (stores/qq.py)      ready  (query+publish+定时)
 ```
 
 ## 核心数据模型（models.py）
 
-- `Platform`：枚举 google/apple/xiaomi/oppo/vivo/honor/huawei
-- `AuditState`：DRAFT / SUBMITTED / REVIEWING / REJECTED / PUBLISHED / UNKNOWN
+- `Platform`：枚举 google/apple/xiaomi/oppo/vivo/honor/huawei/qq
+- `AuditState`：DRAFT / SUBMITTED / REVIEWING / PENDING / REJECTED / PUBLISHED / UNKNOWN
 - `Release`：包名、版本名、版本号、APK/AAB 路径、更新说明、metadata（online_time / release_notes_l10n / harmony_package / harmony_version / apple_build / apple_release_type 等）
 - `SubmitResult`：平台、成功与否、消息、remote_reference（任务 ID）
 - `StoreStatus`：live_version_names/codes、draft_version_names、reviewing_version_names、review_message
+
+## Web 选包与平台范围
+
+- `web.app_platforms()` 按目录包名与平台凭证生成 `publish_platforms`、`query_platforms`，并分别判断 Apple、华为 Android 和鸿蒙能力。页面按当前应用取交集，后台复核目标，`query_app_status()` 与飞书共用。CLI 独立处理参数。
+- `jenkins.py` 只向服务端配置的任务发 GET。构建标识绑定应用、类型、任务、编号、时间和归档路径；下载前重新从成功记录匹配，不接受浏览器指定 Jenkins URL。ZIP 分段预览仅读取索引和清单，失败不阻塞完整下载。缓存仅在进程内有效。
+- `web._receive_build()` 统一处理本地上传和 Jenkins 下载。`apk_meta.py` 解析 APK/AAB；`harmony_meta.py` 检查 APP 外层签名块结构、内嵌 HAP 的 Release 属性和版本一致性，不替代证书信任验证。临时文件验证失败不作为有效选择。
+- 鸿蒙新包附带路径和 SHA-256；`harmony_plan()` 只读比较，`_confirm_plan()` 在任务执行及绑定前重新检查。已核实的文件摘要仅按应用、版本 ID、包 ID 保存在当前进程中。重启或缺证据时同版本必须明确选择，不推断同文件。
+- `harmony_draft_only` 使用独立路由，只允许鸿蒙单包。复用或上传后核对实际绑定并返回 `DRAFT`，不会执行 `app-submit`，也不发正式发布通知或写飞书表格。详情见[管理员手册](WEB_GUIDE.md)。
 
 ## 发布流程（publish）
 

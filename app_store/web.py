@@ -28,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import urllib.request
@@ -40,6 +41,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from .apk_meta import extract_apk_icon, parse_build, parse_apk
+from . import jenkins
+from .harmony_meta import read_harmony_meta
 from .base import StoreError, TaskKilledError
 from .error_hints import add_hints, error_hint
 from .catalog import get_catalog
@@ -55,6 +58,59 @@ PLATFORM_VALUES = {p.value for p in Platform}
 PUBLISH_PLATFORMS = set(PLATFORM_VALUES)
 # 「全部平台」默认不含 Apple：只有显式勾选（或选了苹果构建）才发，避免没配密钥的账号被拖失败
 ALL_PLATFORMS = PUBLISH_PLATFORMS - {"apple"}
+
+
+def app_platforms(app, credentials):
+    """按包名判断配置范围；只返回平台名，不传出密钥或依赖在线校验。"""
+    package = app.get('package_name')
+    harmony = app.get('huawei_harmony_package')
+    query, publish = [], []
+    required = {'oppo': ('client_id', 'client_secret'), 'honor': ('client_id', 'client_secret'),
+                'huawei': ('client_id', 'client_secret'), 'vivo': ('access_key', 'access_secret'),
+                'xiaomi': ('email', 'password', 'public_key'), 'google': ('service_account_json',)}
+
+    def complete(entry, keys):
+        return isinstance(entry, dict) and all(str(entry.get(k) or '').strip() for k in keys)
+
+    android_ready = harmony_ready = False
+    for key, config in credentials.items():
+        if not package or key not in PLATFORM_VALUES or not isinstance(config, dict):
+            continue
+        apps = config.get('apps')
+        if apps is not None and not isinstance(apps, dict):
+            continue
+        entry = apps.get(package) if apps is not None else config
+        can_publish = True
+        if key == 'apple':
+            if not entry:
+                continue
+            aid = entry.get('app_id') if isinstance(entry, dict) else entry
+            if not aid and not (isinstance(entry, dict) and entry.get('api_key')):
+                continue
+            api_key = entry.get('api_key') if isinstance(entry, dict) else None
+            can_publish = str(aid or '').strip().isdigit() and complete(
+                api_key or config.get('api_key'), ('issuer_id', 'key_id', 'private_key_path'))
+        elif key == 'qq':
+            if not (entry if apps is not None else config.get('app_id')) or not complete(config, ('user_id', 'access_secret')):
+                continue
+        elif key == 'huawei':
+            if isinstance(entry, str):
+                entry = dict(client_id=entry, client_secret=config.get('client_secret'))
+            android_ready = complete(entry, required[key]) and entry.get('app_kind') != 'harmony'
+            sub = (apps or {}).get(harmony) if harmony else None
+            harmony_ready = complete(sub, (*required[key], 'app_id')) and sub.get('app_kind') == 'harmony'
+            if not (android_ready or harmony_ready):
+                continue
+        else:
+            if key == 'google' and isinstance(entry, str):
+                entry = {'service_account_json': entry}
+            if key not in required or not complete(entry, required[key]):
+                continue
+        query.append(key)
+        if can_publish and not app.get('query_only'):
+            publish.append(key)
+    return dict(query_platforms=query, publish_platforms=publish, apple_ready='apple' in publish,
+                huawei_android_ready=android_ready, harmony_ready=harmony_ready)
 
 # ---- 任务持久化 ----
 # APPSTORE_HISTORY_FILE 供测试隔离：跑测试服务/模拟脚本时指到临时文件，
@@ -147,9 +203,9 @@ def _builds_root() -> str:
 
 
 def _cleanup_unreferenced_builds(catalog) -> Dict[str, Any]:
-    """删除 builds/{apk,aab}/ 下未被任何应用引用的安装包。
+    """删除 builds/{apk,aab,app}/ 下未被任何应用引用的安装包。
 
-    只扫 builds/ 两个子目录（catalog 里可能引用 Downloads 等外部路径，绝不碰）；
+    只扫 builds/ 指定子目录（catalog 里可能引用 Downloads 等外部路径，绝不碰）；
     修改时间在保护期内的文件跳过（刚上传、尚未绑定到应用的新包不误删）。
     任何失败只跳过该文件，不影响调用方。
     相对路径基准与 catalog.json 所在目录（catalog.base_dir）保持一致，
@@ -165,18 +221,24 @@ def _cleanup_unreferenced_builds(catalog) -> Dict[str, Any]:
                 refs.add(os.path.normpath(v if os.path.isabs(v) else os.path.join(base_dir, v)))
     removed, freed = [], 0
     now = time.time()
-    for sub in ("apk", "aab"):
+    with _task_lock:
+        for pending in _PENDING_PATHS.values():
+            harmony = pending.get('harmony_version') or {}
+            refs.update(filter(None, (pending.get('apk'), pending.get('aab'), harmony.get('artifact_path'))))
+    for sub in ("apk", "aab", "app"):
         d = os.path.join(builds_root, sub)
-        if not os.path.isdir(d):
+        if not os.path.isdir(d) or os.path.islink(d):
             continue
         for fn in os.listdir(d):
+            if sub == 'app' and not fn.startswith('build-'):
+                continue
             if not fn.lower().endswith("." + sub):
                 continue
             p = os.path.normpath(os.path.join(d, fn))
             if p in refs:
                 continue
             try:
-                if now - os.path.getmtime(p) < _BUILDS_GRACE_SECS:
+                if now - os.path.getmtime(p) < (86400 if sub == 'app' else _BUILDS_GRACE_SECS):
                     continue  # 保护期内的新文件
                 freed += os.path.getsize(p)
                 os.remove(p)
@@ -389,13 +451,29 @@ def _parse_multipart_upload(handler: BaseHTTPRequestHandler) -> tuple:
         elif name == "file":
             filename = part.get_filename() or ""
             data = part.get_payload(decode=True) or b""
-    if ftype not in ("aab", "apk"):
-        raise StoreError("缺少或错误的 type 参数（aab|apk）")
+    if ftype not in ("aab", "apk", "app"):
+        raise StoreError("缺少或错误的 type 参数（aab|apk|app）")
     if not filename or not data:
         raise StoreError("未收到文件")
     return ftype, filename, data
 
 
+
+
+def _harmony_artifact(path, app):
+    directory = os.path.abspath(os.path.join(_builds_root(), 'app'))
+    if (not isinstance(path, str) or os.path.dirname(path) != directory
+            or not re.fullmatch(r'build-[0-9a-f]{32}\.app', os.path.basename(path))
+            or os.path.islink(directory) or os.path.islink(path) or not os.path.isfile(path)):
+        raise StoreError('鸿蒙包路径无效或已过期，请重新选择')
+    meta = read_harmony_meta(path)
+    if not meta['package_name'] or meta['package_name'] != app.get('huawei_harmony_package'):
+        raise StoreError('鸿蒙软件包与当前应用不匹配，请重新选择')
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return dict(meta, artifact_path=path, sha256=digest.hexdigest())
 
 
 # ---- 任务系统（异步发布 + 进度）----
@@ -532,6 +610,8 @@ def _save_history():
 def _new_task(app_id, platform, dry_run, apk_path="", aab_path="", version_name=""):
     tid = uuid.uuid4().hex[:12]
     with _task_lock:
+        if any(t.get('app_id') == app_id and t.get('status') == 'running' for t in _TASKS.values()):
+            raise StoreError('该应用已有任务进行中，请勿重复提交')
         _TASKS[tid] = {
             "id": tid, "app_id": app_id, "platform": platform, "dry_run": dry_run,
             "version_name": version_name,
@@ -575,6 +655,8 @@ def _update(tid, **kw):
               f"状态={kw.get('status')} 成功 {len(t.get('results') or [])} / 失败 {len(t.get('errors') or [])} "
               f"平台={t.get('platform')} → 触发历史落盘")
         _save_history()
+        if t.get('harmony_draft_only'):
+            return  # 草稿不发送正式发布通知，也不写正式提审表
         # 飞书群通知（异步线程，失败不影响任务结果；dry-run 不通知）
         if not kw.get("_no_notify") and not _TASKS.get(tid, {}).get("notify_started"):
             with _task_lock:
@@ -665,10 +747,11 @@ def _publish_worker(tid: str):
         creds = load_credentials(Handler.credentials_path)
         # 先解析目标平台，再构造 Release：安装包路径只按目标平台附带，
         # 避免目录里保存的其他平台旧路径（如已被清理的 APK 文件）阻塞本次发布
+        available = app_platforms(catalog.get_app(app_id), creds)['publish_platforms']
         if platform == "all":
-            targets = [k for k in creds if k in ALL_PLATFORMS]
+            targets = [k for k in available if k in ALL_PLATFORMS]
             # 前端选了苹果构建时，「全部」也把 Apple 带上
-            if params.get("apple_build") and "apple" in creds:
+            if params.get("apple_build") and "apple" in available:
                 targets.append("apple")
             display = "全部已配平台"
         elif "," in platform:
@@ -678,6 +761,8 @@ def _publish_worker(tid: str):
         else:
             targets = [platform] if platform in PUBLISH_PLATFORMS else [p for p in [platform] if p in creds]
             display = platform
+        if not targets or any(k not in available for k in targets):
+            raise StoreError('应用平台配置已变化，请刷新后重新选择')
         _step(tid, f"目标平台: {display}")
         # 回写解析后的平台列表（"all" 时前端芯片/标题能显示具体平台）
         _update(tid, platform=",".join(targets))
@@ -719,6 +804,8 @@ def _publish_worker(tid: str):
         if harmony_sel:
             release.metadata["harmony_package"] = harmony_pkg
             release.metadata["harmony_version"] = params["harmony_version"]
+            for field in ('harmony_action', 'harmony_plan', 'harmony_draft_only'):
+                release.metadata[field] = params.get(field)
         if params.get("apple_build"):
             # Apple：提交 TestFlight 已上传的构建（不传本机安装包）
             release.metadata["apple_build"] = params["apple_build"]
@@ -747,7 +834,10 @@ def _publish_worker(tid: str):
             _parts["ios"] = _ab_name
         # version_parts 结构化存各端版本（android/harmony/ios），飞书电子表格
         # 「版本」列用它按提审成功的平台组合出「Android：x，iOS：x，Harmony：x」
-        _update(tid, version_label=" + ".join(_segs), version_parts=_parts)
+        label = ' + '.join(_segs)
+        if params.get('harmony_draft_only'):
+            label = '仅保存草稿 · ' + label
+        _update(tid, version_label=label, version_parts=_parts)
         _update(tid, progress=8, stage="读取配置")
         # 并行发布：每个平台一个线程同时执行各自的发布流程，互不阻塞
         with _task_lock:
@@ -765,7 +855,7 @@ def _publish_worker(tid: str):
             rel = _copy.deepcopy(release)
             _pstate(tid, key, "running")
             _step(tid, f"→ {key}: 开始")
-            _pstep(tid, key, "开始发布")
+            _pstep(tid, key, '开始保存鸿蒙草稿' if params.get('harmony_draft_only') else '开始发布')
             try:
                 adapter = get_adapter(key, creds)
                 problems = adapter.check()
@@ -859,6 +949,8 @@ def _publish_worker(tid: str):
             final_status, final_stage = "error", "部分失败"
         else:
             final_status, final_stage = "error", "提审失败"
+        if params.get('harmony_draft_only') and not kill_req:
+            final_stage = '草稿已确认，未提审' if not failed_n else '草稿操作失败，未提审'
         _update(tid, status=final_status, progress=100, stage=final_stage,
                 results=results, errors=errors)
         if kill_req:
@@ -866,7 +958,7 @@ def _publish_worker(tid: str):
         elif failed_n:
             _step(tid, f"共 {failed_n} 个平台失败", "error")
         else:
-            _step(tid, "发布流程全部完成")
+            _step(tid, '鸿蒙草稿核对完成，未提审' if params.get('harmony_draft_only') else '发布流程全部完成')
     except Exception as e:
         _step(tid, f"异常: {e}", "error")
         _update(tid, status="error", stage="失败", progress=100)
@@ -1165,21 +1257,23 @@ def query_app_status(app_id: str, platform: str = "all") -> Tuple[List[Dict[str,
         raise StoreError(f"应用 {app_id} 尚未配置 package_name")
     creds = load_credentials(Handler.credentials_path)
     huawei_harmony_pkg = str(app.get("huawei_harmony_package") or "").strip()
-    split_huawei = bool(huawei_harmony_pkg and huawei_harmony_pkg != package)
-
-    if platform == "all":
-        raw_targets = [k for k in creds if k in PLATFORM_VALUES]
-    else:
-        parts = [p.strip() for p in platform.split(",") if p.strip()]
-        raw_targets = [
-            p for p in parts
-            if p in creds or (split_huawei and p in ("huawei_android", "huawei_harmony") and "huawei" in creds)
-        ] or [platform]
+    configured = app_platforms(app, creds)
+    available = configured['query_platforms']
+    if not configured['harmony_ready']:
+        huawei_harmony_pkg = ''
+    subplatforms = []
+    if huawei_harmony_pkg and huawei_harmony_pkg != package:
+        if configured['huawei_android_ready']:
+            subplatforms.append('huawei_android')
+        subplatforms.append('huawei_harmony')
+    raw_targets = available if platform == 'all' else [p.strip() for p in platform.split(',') if p.strip()]
+    if not raw_targets or any(p not in available + subplatforms for p in raw_targets):
+        raise StoreError('当前应用未配置所选查询平台，请刷新后重新选择')
 
     targets: List[str] = []
     for k in raw_targets:
-        if k == "huawei" and split_huawei:
-            for sub in ("huawei_android", "huawei_harmony"):
+        if k == "huawei" and subplatforms:
+            for sub in subplatforms:
                 if sub not in targets:
                     targets.append(sub)
         elif k not in targets:
@@ -1447,11 +1541,15 @@ _audit_lock = threading.Lock()
 
 # 只记录这些路径（登录/登出/写操作/越权尝试）；普通浏览查询不记，避免日志噪音
 _AUDIT_PATHS = {
+    '/api/harmony/draft',
+    "/api/jenkins/download",
     "/api/login", "/api/logout", "/api/publish", "/api/build/upload",
     "/api/apps/update", "/api/release-now", "/api/tasks/stop", "/api/tasks/clear",
     "/api/users", "/api/users/update", "/api/users/delete",
 }
 _AUDIT_ACTION_NAMES = {
+    '/api/harmony/draft': '保存鸿蒙草稿',
+    "/api/jenkins/download": "下载 Jenkins 构建",
     "/api/login": "登录", "/api/logout": "退出登录", "/api/publish": "发布应用",
     "/api/build/upload": "上传安装包", "/api/apps/update": "修改应用配置",
     "/api/release-now": "立即上线/发布", "/api/tasks/stop": "停止发布任务",
@@ -1624,33 +1722,32 @@ class Handler(BaseHTTPRequestHandler):
                 # 分类只保留有可见应用的项，避免空分类出现在侧栏
                 cats = [c for c in catalog.categories()
                         if any(a.get("category") == c for a in apps)]
-                # Apple 是否可用：该应用有数字 App ID，且（自己的或顶层的）api_key 三项齐全
-                apple_cfg = (load_credentials(self.credentials_path).get("apple") or {})
-                apple_apps = apple_cfg.get("apps") or {}
-                apple_key = apple_cfg.get("api_key") or {}
-
-                def _key_ok(k: dict) -> bool:
-                    return bool(k and k.get("issuer_id") and k.get("key_id")
-                                and k.get("private_key_path"))
-
+                credentials = load_credentials(self.credentials_path)
                 payload_apps = []
                 for a in apps:
                     item = catalog.status_payload(a["id"])
-                    entry = apple_apps.get(item.get("package_name") or "")
-                    if isinstance(entry, dict):
-                        aid = str(entry.get("app_id") or "").strip()
-                        key_ok = _key_ok(entry.get("api_key") or apple_key)
-                    else:
-                        aid = str(entry or apple_cfg.get("app_id") or "").strip()
-                        key_ok = _key_ok(apple_key)
-                    # 发布必须用数字 App ID（bundleId 只能查询），且密钥齐全
-                    item["apple_ready"] = bool(aid.isdigit() and key_ok)
+                    item.update(app_platforms(a, credentials))
+                    if (me or {}).get('role') in ('owner', 'publisher') and not a.get('query_only'):
+                        item['jenkins_kinds'] = jenkins.kinds(a['id'])
                     payload_apps.append(item)
                 payload = {
                     "categories": [{"name": c} for c in cats],
                     "apps": payload_apps,
                 }
                 return _json_response(self, payload)
+            if path == '/api/jenkins/builds':
+                qs = parse_qs(urlparse(self.path).query)
+                app_id = qs.get('app_id', [''])[0]
+                if (_request_user(self) or {}).get('role') not in ('owner','publisher'):
+                    return self._auth_error_response(403, 'role')
+                if self._app_denied(app_id):
+                    return
+                try:
+                    self._build_app(app_id)
+                    rows = jenkins.list_builds(app_id, qs.get('kind', [''])[0], qs.get('preview', []))
+                except StoreError as e:
+                    return _json_response(self, {'ok': False, 'error': str(e)}, 400)
+                return _json_response(self, {'ok': True, 'builds': rows})
             if path == "/api/app/icon":
                 return self._api_app_icon()
             if path == "/api/google/bundles":
@@ -1726,6 +1823,21 @@ class Handler(BaseHTTPRequestHandler):
                 # 上传解析/校验失败也要返回 JSON 错误，不能让连接直接断开
                 return self._api_build_upload()
             body = _read_body(self)
+            if path == '/api/harmony/plan':
+                app = self._build_app(body.get('app_id'))
+                selected = body.get('harmony_version') or {}
+                if not isinstance(selected, dict):
+                    raise StoreError('请先选择鸿蒙安装包')
+                actual = _harmony_artifact(selected.get('artifact_path'), app)
+                if selected.get('sha256') != actual['sha256']:
+                    raise StoreError('构建文件已改变，请重新选择')
+                adapter = get_adapter('huawei', load_credentials(self.credentials_path))
+                plan = adapter.harmony_plan(actual['package_name'], actual)
+                return _json_response(self, {'ok': True, 'plan': plan})
+            if path == '/api/harmony/draft':
+                return self._api_publish(body, draft_only=True)
+            if path == '/api/jenkins/download':
+                return self._receive_build(body.get('app_id'), body.get('kind'), artifact_id=body.get('id'))
             if path == "/api/login":
                 return self._api_login(body)
             if path == "/api/logout":
@@ -2073,12 +2185,21 @@ class Handler(BaseHTTPRequestHandler):
         catalog = self._catalog()
         return _json_response(self, catalog.detect_local_builds())
 
+    def _build_app(self, app_id):
+        if not isinstance(app_id, str) or not app_id:
+            raise StoreError('请选择应用')
+        self._require_app_perm(app_id)
+        app = self._catalog().get_app(app_id)
+        if app.get('query_only'):
+            raise StoreError('仅查询应用不能导入构建')
+        return app
+
     def _api_build_upload(self):
-        """接收前端选择的 AAB/APK 文件并保存到工作区 builds/ 目录。
+        """接收前端选择的 AAB/APK/APP 文件并保存到工作区 builds/ 目录。
 
         浏览器 file input 拿不到本地绝对路径，所以通过上传方式把文件
         落到后端（127.0.0.1 本地，大文件也快），返回后端真实路径。
-        multipart 表单字段：type = aab|apk, file = 文件
+        multipart 表单字段：type = aab|apk|app, file = 文件
         multipart 解析基于 email 模块（cgi 已在 Python 3.13 移除）；
         需整包读入内存，因此有单文件大小上限（_UPLOAD_MAX_BYTES）。
         """
@@ -2097,23 +2218,55 @@ class Handler(BaseHTTPRequestHandler):
             self._audit("上传安装包", False, str(err))
             raise err
 
-        # 安全文件名：取 basename，加时间戳防重名
-        safe_name = os.path.basename(filename or f"upload.{ftype}")
-        ts = time.strftime("%Y%m%d%H%M%S")
-        stem, ext = os.path.splitext(safe_name)
-        save_name = f"{stem}-{ts}{ext}" if ts else safe_name
+        app_id = parse_qs(urlparse(self.path).query).get('app_id', [''])[0]
+        return self._receive_build(app_id, ftype, data=data, filename=filename)
 
-        save_dir = os.path.join(_builds_root(), ftype)
-        os.makedirs(save_dir, exist_ok=True)
-        save_path = os.path.abspath(os.path.join(save_dir, save_name))
-
+    def _receive_build(self, app_id, kind, *, data=None, filename='', artifact_id=None):
+        """两种来源共用文件校验。下载中只写临时目录，失败不留下可选文件。"""
+        if kind not in ('apk', 'aab', 'app'):
+            raise StoreError('不支持的安装包类型')
+        remote = data is None
+        app = self._build_app(app_id) if remote or app_id or kind == 'app' else None
+        action = '下载 Jenkins 构建' if remote else '上传安装包'
+        directory = os.path.abspath(os.path.join(_builds_root(), kind))
+        if os.path.islink(directory):
+            raise StoreError('构建目录不能是符号链接')
+        os.makedirs(directory, exist_ok=True)
+        name = 'build-' + uuid.uuid4().hex + '.' + kind
+        result = {'ok': True, 'type': kind}
         try:
-            with open(save_path, "wb") as out:
-                out.write(data)
-        except OSError as e:
-            self._audit("上传安装包", False, f"写入 {save_name} 失败: {e}")
-            raise
-        self._audit("上传安装包", True, f"{ftype} · {save_name} · {len(data) // (1024 * 1024)}MB")
+            with tempfile.TemporaryDirectory(dir=directory) as temp:
+                partial = os.path.join(temp, name)
+                with open(partial, 'xb') as out:
+                    if not remote:
+                        out.write(data)
+                if remote:
+                    result['artifact'] = jenkins.download(app_id, kind, artifact_id, partial)
+                    filename = result['artifact']['file_name']
+                if kind != 'app':
+                    # 保留渠道、版本等原始文件名信息，随机后缀避免同秒上传互相覆盖。
+                    stem = re.sub(r'[^\w.-]', '_', os.path.splitext(os.path.basename(filename))[0])[:60]
+                    name = (stem.strip('.') or 'package') + '-' + name
+                    meta = parse_build(partial)
+                    if app and (not meta.get('package_name') or meta['package_name'] != app.get('package_name')):
+                        raise StoreError('安装包包名与当前应用不一致，请重新选择')
+                    result['meta'] = meta
+                path = os.path.join(directory, name)
+                result.update(path=path, name=name)
+                os.replace(partial, path)
+                if kind == 'app':
+                    try:
+                        result['harmony_version'] = _harmony_artifact(path, app)
+                    except Exception:
+                        os.unlink(path)
+                        raise
+        except Exception as e:
+            self._audit(action, False, f'{app_id} · {kind} · {type(e).__name__}')
+            if isinstance(e, StoreError):
+                raise
+            raise StoreError('构建导入失败，请检查文件格式与磁盘空间') from None
+        source = result.get('artifact') or {}
+        self._audit(action, True, f"{app_id} · {source.get('job','本地')} #{source.get('number','-')} · {os.path.basename(filename)} · {name}")
         # 每次上传后清理 builds/ 下不再被任何应用引用的旧包（同版本重复上传也不例外），
         # 防止大文件无限堆积；保护期内（刚上传未绑定）与仍被引用（含发布任务在用）的文件不删。
         # 前端上传后随即绑定新包（apps/update），届时上一版旧包转为未引用，同样在此被回收。
@@ -2124,7 +2277,7 @@ class Handler(BaseHTTPRequestHandler):
         if cleanup and cleanup.get("removed"):
             self._audit("清理旧安装包", True,
                         f"删除 {len(cleanup['removed'])} 个文件，释放 {cleanup['freed'] // (1024 * 1024)}MB")
-        return _json_response(self, {"ok": True, "type": ftype, "path": save_path, "name": save_name})
+        return _json_response(self, result)
 
     def _api_update_app(self, body: Dict[str, Any]):
         app_id = body.get("app_id") or ""
@@ -2587,7 +2740,13 @@ class Handler(BaseHTTPRequestHandler):
         self._audit("清空发布历史", True, "已清空（执行前自动备份）")
         return _json_response(self, {"ok": True, "cleared": True})
 
-    def _api_publish(self, body: Dict[str, Any]):
+    def _api_publish(self, body: Dict[str, Any], *, draft_only=False):
+        if draft_only:
+            if (body.get('platform') != 'huawei' or body.get('apk_path') or body.get('aab_path')
+                    or body.get('apple_build') or body.get('auto_review') is not False):
+                raise StoreError('仅保存鸿蒙草稿不能包含其他平台、安装包或送审操作')
+        elif body.get('harmony_draft_only'):
+            raise StoreError('请使用独立的鸿蒙草稿入口')
         app_id = body.get("app_id") or ""
         if not app_id:
             raise StoreError("缺少 app_id")
@@ -2610,6 +2769,20 @@ class Handler(BaseHTTPRequestHandler):
         if app.get("query_only"):
             self._audit("发布应用", False, f"应用 {app_id} 标记为仅查询，已拒绝")
             raise StoreError("应用 {id} 标记为仅查询（query_only），不支持发布操作".format(id=app_id))
+        configured = app_platforms(app, load_credentials(self.credentials_path))
+        available = configured['publish_platforms']
+        if not str(body.get('platform', 'all') or '').strip():
+            raise StoreError('请选择提审平台')
+        if platform == 'all':
+            selected = [k for k in available if k != 'apple' or body.get('apple_build')]
+        else:
+            selected = list(dict.fromkeys(k.strip() for k in platform.split(',') if k.strip()))
+        if not selected or any(k not in available for k in selected):
+            raise StoreError('当前应用未配置所选提审平台，请刷新后重新选择')
+        if body.get('harmony_version') and not configured['harmony_ready']:
+            raise StoreError('当前应用未配置鸿蒙发布凭证')
+        if 'huawei' in selected and not configured['huawei_android_ready'] and (not body.get('harmony_version') or body.get('apk_path') or any(k not in ('google','apple','huawei') for k in selected)):
+            raise StoreError('华为仅配置了鸿蒙，请单独选择鸿蒙包，不要同时提交 Android 包')
         # 同一应用不允许并发发布（不同应用互不影响）：双开页面/手快连点会重复向
         # 各平台提交同一版本，必须在任务创建前拦下
         with _task_lock:
@@ -2631,7 +2804,7 @@ class Handler(BaseHTTPRequestHandler):
                         id=app_id, started=started, user=dup[0].get("user") or "?"))
             _dlog("并发拦截", f"校验通过：app={app_id} 操作者={_pub_user} 无同应用运行任务"
                   f"（其他运行中任务 {len(all_running)} 个：{', '.join((v.get('app_id') or '?') for v in all_running) or '无'}）")
-        platform = (body.get("platform") or "all").lower()
+        platform = ','.join(selected)
         dry_run = bool(body.get("dry_run"))
         version_name = body.get("version_name") or ""
         version_code = body.get("version_code")
@@ -2641,8 +2814,31 @@ class Handler(BaseHTTPRequestHandler):
         apk_path = body.get("apk_path") or ""
         aab_path = body.get("aab_path") or ""
         online_time = body.get("online_time") or None
-        # 华为 Harmony：版本包已在 AGC 软件包管理里，这里只携带选中的构建版本
         harmony_version = body.get("harmony_version") or None
+        if draft_only and (not isinstance(harmony_version, dict) or not harmony_version.get('artifact_path')):
+            raise StoreError('请先选择 Jenkins 或本地鸿蒙安装包')
+        if harmony_version:
+            if not isinstance(harmony_version, dict) or not app.get('huawei_harmony_package'):
+                raise StoreError('当前应用的鸿蒙构建无效')
+            if not draft_only and body.get('auto_review') is False:
+                raise StoreError('请使用独立的鸿蒙草稿入口，避免误提审')
+            if platform != 'all' and 'huawei' not in platform.split(','):
+                raise StoreError('请选择华为平台')
+            if 'artifact_path' not in harmony_version and not (harmony_version.get('version_id') and harmony_version.get('package_id')):
+                raise StoreError('缺少华为草稿或软件包标识，请刷新后重新选择')
+            if 'artifact_path' in harmony_version or 'sha256' in harmony_version:
+                actual = _harmony_artifact(harmony_version.get('artifact_path'), app)
+                if any(actual[k] != harmony_version.get(k) for k in ('sha256','version_name','version_code')):
+                    raise StoreError('鸿蒙构建已变化，请重新选择')
+                harmony_version = actual
+                if not dry_run:
+                    if body.get('harmony_action') not in ('reuse', 'upload') or not isinstance(body.get('harmony_plan'), dict):
+                        raise StoreError('请先核对鸿蒙草稿并确认操作')
+                    adapter = get_adapter('huawei', load_credentials(self.credentials_path))
+                    adapter._confirm_plan(actual['package_name'], actual, body)
+                if draft_only:
+                    version_name, version_code = actual['version_name'], actual['version_code']
+                    online_time = None
         # Apple：提交 TestFlight 已上传的构建（build_id + 版本号 + 构建号）
         apple_build = body.get("apple_build") or None
         # 未传 auto_review 时默认自动送审（页面已去掉该开关；脚本显式传 false 才存草稿）
@@ -2673,7 +2869,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
 
         # 全部同步校验通过，记成功审计（异步执行结果由发布历史/飞书通知另行展示）
-        _audit_log("发布应用", _pub_user, _client_ip(self), True,
+        _audit_log('保存鸿蒙草稿' if draft_only else '发布应用', _pub_user, _client_ip(self), True,
                    f"应用 {app_id} · 平台 {platform} · v{version_name or '?'}"
                    + (" · dry-run 仅校验" if dry_run else ""))
 
@@ -2686,6 +2882,7 @@ class Handler(BaseHTTPRequestHandler):
             # auto_review 同时存进任务本身：任务结束时 _PENDING_PATHS 会被清掉，
             # 飞书通知要靠它判断 Google 是否真的送审（自动送审才算送审成功）
             _TASKS[tid]["auto_review"] = auto_review
+            _TASKS[tid]['harmony_draft_only'] = draft_only
             _TASKS[tid]["release_mode"] = release_mode
             _TASKS[tid]["apple_release_type"] = apple_release_type
             # 定时发布推断要用（应用宝接口无「待发布」状态，需比对本地提审版本号）：
@@ -2697,12 +2894,15 @@ class Handler(BaseHTTPRequestHandler):
                 "release_notes": release_notes, "release_notes_l10n": release_notes_l10n, "track": track,
                 "online_time": online_time,
                 "harmony_version": harmony_version,
+                'harmony_draft_only': draft_only,
+                'harmony_action': body.get('harmony_action'),
+                'harmony_plan': body.get('harmony_plan'),
                 "apple_build": apple_build,
                 "auto_review": auto_review,
                 "release_mode": release_mode,
                 "apple_release_type": apple_release_type,
             })
-        _step(tid, "任务已创建，后台发布中...")
+        _step(tid, '只处理鸿蒙草稿，不提交审核' if draft_only else '任务已创建，后台发布中...')
 
         t = threading.Thread(target=_publish_worker, args=(tid,), daemon=True)
         t.start()
@@ -2717,7 +2917,7 @@ class Handler(BaseHTTPRequestHandler):
         self._require_app_perm(app_id)
         app = self._catalog().get_app(app_id)
         package = app.get("package_name") or ""
-        statuses, errors = query_app_status(app_id, (body.get("platform") or "all").lower())
+        statuses, errors = query_app_status(app_id, str(body.get('platform', 'all') or '').lower())
         return _json_response(self, {"ok": not errors or bool(statuses), "app_id": app_id, "package": package, "statuses": statuses, "errors": errors})
 
 

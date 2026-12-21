@@ -98,6 +98,25 @@ label{display:block;color:var(--mut);font-size:var(--font-label);margin:var(--sp
 .muted{color:var(--mut);font-size:var(--font-caption)}
 .cf-row{display:flex;justify-content:space-between;gap:var(--space-4);padding:var(--space-2) 0;font-size:var(--font-body);border-bottom:1px solid var(--line)}
 .cf-row:last-of-type{border-bottom:none}
+.build-slot{min-width:0;margin-top:var(--space-3)}
+.build-slot+.build-slot{padding-top:var(--space-3);border-top:1px solid var(--line)}
+.build-top,.build-line{display:flex;align-items:center;gap:var(--space-2)}
+.build-top{justify-content:space-between;flex-wrap:wrap;margin-bottom:var(--space-1);font-size:var(--font-caption)}
+.build-tabs{display:inline-flex;background:var(--panel2);border-radius:var(--radius-md);padding:2px}
+.build-tabs button,.build-clear{background:transparent;color:var(--mut);padding:4px 8px;font-size:var(--font-caption);border-radius:8px;min-height:28px}
+.build-tabs button[aria-pressed=true]{background:var(--panel);color:var(--pending-txt);box-shadow:0 1px 3px var(--line)}
+.build-line input,.build-line select{min-width:0;flex:1;text-overflow:ellipsis}
+.build-line button{min-height:var(--touch-min);flex-shrink:0}
+.build-note{display:flex;align-items:center;gap:var(--space-1);font-size:var(--font-caption);line-height:1.5;color:var(--mut);overflow-wrap:anywhere}
+.build-note:not(:empty){margin-top:var(--space-1)}
+.build-note span{flex:1;min-width:0}.build-clear{color:var(--pending-txt);flex-shrink:0}
+.build-note[data-tone=error]{color:var(--err)}.build-risk{color:var(--warn);font-weight:600}
+#harmonyCheck:not(:empty){margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--panel2);font-size:var(--font-caption);line-height:1.55;overflow-wrap:anywhere}
+#harmonyCheck b{display:block;color:var(--pending-txt)}#harmonyCheck[data-tone=choose] b{color:var(--warn)}#harmonyCheck[data-tone=reuse] b{color:var(--ok)}#harmonyCheck[data-tone=error] b{color:var(--err)}
+#harmonyPlan{background:var(--panel2);border-radius:var(--radius-md);padding:12px;margin-top:10px;line-height:1.6;font-size:var(--font-caption)}
+#harmonyPlan select{margin-top:8px;width:100%}#harmonyPlan p{margin:4px 0}
+#pubCf .modal{width:min(480px,92vw);max-height:85vh}
+@media(pointer:coarse){.build-slot button,.build-slot input,.build-slot select{min-height:44px}}
 .cf-row .k{color:var(--mut);white-space:nowrap}
 .cf-row .v{text-align:right;word-break:normal;overflow-wrap:anywhere}
 .spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite;flex-shrink:0}
@@ -309,7 +328,7 @@ function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.s
 function toggleTheme(){setTheme(document.documentElement.dataset.theme==="dark"?"light":"dark")}
 setTheme(function(){try{return localStorage.getItem("dshTheme")||"light"}catch(e){return "light"}}());
 function stat(ch){var m={published:"已上架",reviewing:"审核中",pending:"待发布",draft:"草稿",submitted:"已提交",rejected:"已拒绝",unknown:"未知"};return m[ch]||ch}
-function ld(){Promise.all([api("/api/apps"),api("/api/platforms"),api("/api/config"),api("/api/tasks"),api("/api/session")]).then(function(rs){ST.apps=rs[0].apps||[];ST.cats=rs[0].categories||[];ST.platforms=rs[1]||[];ST.FS=(rs[2]&&rs[2].feishu)||null;ST.RND=(rs[2]&&rs[2].release_notes_default)||{};ST.ME={username:rs[4]&&rs[4].username,role:rs[4]&&rs[4].role,apps:(rs[4]&&rs[4].apps!==undefined)?rs[4].apps:null,auth_enabled:!!(rs[4]&&rs[4].auth_enabled)};renderMeBox();ST.HIST=(rs[3]&&rs[3].history)||[];renderSb();if(ST.apps.length){if(!ST.cur||!ST.apps.find(function(a){return a.id===ST.cur.id}))sa(ST.apps[0].id);else{renderMain();renderHistory(appHistory(5))}}
+function ld(){Promise.all([api("/api/apps"),api("/api/platforms"),api("/api/config"),api("/api/tasks"),api("/api/session")]).then(function(rs){ST.apps=rs[0].apps||[];ST.cats=rs[0].categories||[];ST.platforms=rs[1]||[];ST.FS=(rs[2]&&rs[2].feishu)||null;ST.RND=(rs[2]&&rs[2].release_notes_default)||{};ST.ME={username:rs[4]&&rs[4].username,role:rs[4]&&rs[4].role,apps:(rs[4]&&rs[4].apps!==undefined)?rs[4].apps:null,auth_enabled:!!(rs[4]&&rs[4].auth_enabled)};renderMeBox();ST.HIST=(rs[3]&&rs[3].history)||[];renderSb();if(ST.apps.length){if(!ST.cur||!ST.apps.find(function(a){return a.id===ST.cur.id}))sa(ST.apps[0].id);else{ST.cur=ST.apps.find(function(a){return a.id===ST.cur.id});renderMain();renderHistory(appHistory(5))}}
 // === 恢复进行中的发布任务：发布在服务端后台线程运行，刷新/关闭重进页面都不影响。
 // 页面加载时若存在 running 任务，自动切到该应用并继续显示进度。
 // 多应用并行发布：各应用任务相互独立（后端同应用并发有拦截），侧栏带「运行中」角标。===
@@ -349,23 +368,19 @@ if(r&&r.id){if(ST.POLL===r.id){dlog("resumePanel: app="+c+" 任务 "+r.id+" 已�
 if(ST.POLLAPP&&ST.POLLAPP!==c){dlog("resumePanel: app="+c+" 无 running 任务，面板显示的是 "+ST.POLLAPP+" 的内容 → 收起");stopPoll()}
 // 结束通知统一由 5s 结束检测（服务端真实数据）负责，这里不再用本地陈旧历史判断，避免误报
 }
-function renderMain(){if(!ST.platforms&&!ST.apps.length){setTimeout(renderMain,250);return}var a=ST.cur;if(!a){$("appc").innerHTML='<div class=muted>请选择左侧应用</div>';return}
+function renderMain(){
+var oldBuilds=ST.buildsByKind||{};
+ST.buildsByKind={};ST.PUBBODY=null;var oldConfirm=$("pubCf");if(oldConfirm)oldConfirm.remove();
+Object.values(oldBuilds).forEach(function(slot){if(slot.transfer&&slot.pending)slot.transfer.abort()});
+if(!ST.platforms&&!ST.apps.length){setTimeout(renderMain,250);return}var a=ST.cur;if(!a){$("appc").innerHTML='<div class=muted>请选择左侧应用</div>';return}
 // 更新说明默认文案（board.json release_notes.defaults，可配置；未配置则为空）
 var rn=ST.RND||{};ST.l10nNotes={zh:rn["zh-CN"]||"",tw:rn["zh-TW"]||"",en:rn["en-US"]||""};ST.l10nLang="zh";ST.META={};
 var h='<div class=app-head><h2>'+esc(a.name)+'</h2>'+(a.category_display?'<span class=badge>'+esc(a.category_display)+'</span>':'')+(a.package_name?'<span class="badge" style=color:var(--ok)>'+esc(a.package_name)+'</span>':'<span class="badge err">未配包名</span>')+"</div>";
 var admin=isAdmin();
-// 只有本次上传或目录里记录的安装包文件真实存在时才展示版本号，避免显示已失效的旧版本
-var _pkgOk=!!(a.apk_exists||a.aab_exists);
-h+='<div class=grid><div class=card><h3>构建产物'+(admin?'':' <span class="muted" style="font-size:var(--font-caption)">（只读账号）</span>')+'</h3>'+
-'<div class=input-row><input id=paab value="" placeholder="AAB (Google Play)" '+(admin?'':'disabled')+'><button class=sm secondary onclick=selBuild("aab") '+(admin?'':'disabled title="只读账号不可上传"')+'>选择…</button></div>'+
-'<div class=input-row><input id=papk value="" placeholder="APK (国内平台)" '+(admin?'':'disabled')+'><button class=sm secondary onclick=selBuild("apk") '+(admin?'':'disabled title="只读账号不可上传"')+'>选择…</button></div>'+
-'<div id="papkAlert" style="font-size:var(--font-caption);margin:var(--space-1) 0;min-height:16px"></div>'+
-'<div style="margin-top:var(--space-3);border-top:1px solid var(--hairline);padding-top:var(--space-3)"><div class="eyebrow" style="margin-bottom:var(--space-2)">Android 信息</div>'+
-'<div class=row><span class=k>包名</span><span class=v>'+esc(a.package_name||"未填")+'</span></div>'+
-'<div class=row><span class=k>versionName</span><span class=v>'+esc(_pkgOk?(a.version_name||"-"):"-")+'</span></div>'+
-'<div class=row><span class=k>versionCode</span><span class=v>'+(_pkgOk&&a.version_code!=null&&a.version_code!==""?esc(a.version_code):"-")+'</span></div>'+
-'<div id="pverAlert" style="font-size:var(--font-caption);margin:var(--space-1) 0 0"></div>'+
-'</div>'+harmonyBlockHTML(a)+appleBlockHTML(a)+'</div>';
+h+='<div class=grid><div class=card style="min-width:0"><h3>构建产物'+(admin?'':' <span class="muted">（只读账号）</span>')+'</h3>'+
+  buildSlotHTML(a,"apk","国内 APK")+buildSlotHTML(a,"aab","Google AAB")+
+  '<div id="pverAlert" class="muted"></div>'+
+  (a.harmony_ready?buildSlotHTML(a,"app","鸿蒙 APP"):"")+appleBlockHTML(a)+'</div>';
 h+='<div class=card><h3>App提审</h3>'+
 '<div><div id="ipp" style="display:flex;flex-wrap:wrap;gap:var(--space-2)">'+publishPlatsHTML()+'</div><div style="margin-top:var(--space-2)"><button type=button class=sm secondary onclick=platAll(1)>全选</button> <button type=button class=sm secondary onclick=platAll(0)>清空</button></div></div>'+
 '<div id="gopts" class="hide">'+ '<div><label for="ipv">轨道（Google）</label><select id="ipv"><option>production</option><option>beta</option><option>alpha</option><option>internal</option></select></div>'+'<div><label for="iprm">Google 发布方式</label><select id="iprm"><option value="staged" selected>分阶段发布（审核通过后先放百万分之一，再手动全量）</option><option value="full">全量发布（审核通过后自动 100% 上线）</option></select></div></div>'+
@@ -382,10 +397,15 @@ h+='<div class=card><h3>App提审</h3>'+
 '<div class="section-head"><span class="eyebrow">Google Play</span><button class="sm secondary" onclick="showBundleModal()">选择版本…</button></div>'+
 '<div id=gsel></div></div></div>';
 $("appc").innerHTML=h;
+if(!$("ipp").querySelector('input')){
+  $("ipp").nextElementSibling.hidden=true;
+  $("ipp").closest('.card').querySelectorAll(':scope > div:not(:first-of-type)').forEach(function(el){el.style.display='none'});
+}
+if(!$("spp").querySelector('input'))$("spp").nextElementSibling.style.display='none';
 syncGoogleOpts();
 // 预填简体中文默认文案（繁体/英文随 tab 切换保留在 ST.l10nNotes 里）
 if($("ipn"))$("ipn").value=ST.l10nNotes.zh||"";
-if(a.huawei_harmony_package)loadHarmony(false);if(a.apple_ready)loadApple(false)}
+Object.keys(ST.buildsByKind).forEach(function(kind){renderBuildSource(kind)});if(a.apple_ready)loadApple(false)}
 // 轨道 / Google 发布方式：只在勾选 Google Play 时显示
 // 轨道 / Google 发布方式只在勾选 Google Play 时显示；Apple 发布方式只在勾选 Apple 时显示
 function syncGoogleOpts(){var g=$("gopts");if(g){var on=!!document.querySelector('.plat-cb[value="google"]:checked');g.classList.toggle("hide",!on)}
@@ -404,92 +424,228 @@ if(!force&&ST.ABAPP===a.id&&ST.AB){renderAppleSel();return}
 if(retry)retry.classList.add("hide");
 sel.innerHTML='<option value="">加载中…</option>';
 api("/api/apple/builds?app_id="+encodeURIComponent(a.id)).then(function(r){
-if(!sel||!ST.cur||ST.cur.id!==a.id)return;
+if(sel!==$(sel.id)||!ST.cur||ST.cur.id!==a.id)return;
 if(!r||!r.ok){sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");logFailure(r,"Apple 构建拉取失败：");return}
 var rows=r.builds||[];ST.AB=rows;ST.ABAPP=a.id;
 if(!rows.length){sel.innerHTML='<option value="">没有已上传构建</option>';return}
-renderAppleSel()}).catch(function(e){if(!sel||!ST.cur||ST.cur.id!==a.id)return;sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("Apple 构建拉取异常: "+e,"err")})}
+renderAppleSel()}).catch(function(e){if(sel!==$(sel.id)||!ST.cur||ST.cur.id!==a.id)return;sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("Apple 构建拉取异常: "+e,"err")})}
 function renderAppleSel(){var sel=$("pab"),rows=ST.AB||[];if(!sel)return;
 var h='<option value="">不提交 Apple（本次跳过）</option>';
 rows.forEach(function(v,i){var s=(v.version_name||"?")+" ("+(v.build_number||"?")+")"+(v.processing_state&&v.processing_state!=="VALID"?" · "+v.processing_state:"");
 h+='<option value="'+i+'">'+esc(s)+'</option>'});
 sel.innerHTML=h}
-// 华为鸿蒙构建版本：选中应用时自动从 AGC 软件包管理拉取已上传版本；
-// 默认不显示拉取按钮，仅拉取失败时在下方显示「重新拉取」
-function harmonyBlockHTML(a){var hp=a.huawei_harmony_package;if(!hp)return"";
-return '<div style="margin-top:var(--space-3);border-top:1px solid var(--hairline);padding-top:var(--space-3)">'+
-'<div class="eyebrow" style="margin-bottom:var(--space-2)">华为鸿蒙构建版本</div>'+
-'<div class="input-row"><select id="phv" style="flex:1"><option value="">加载中…</option></select></div>'+
-'<div id="phvRetry" class="hide" style="margin-top:var(--space-2)"><button type=button class="sm secondary" onclick="loadHarmony(true)">重新拉取</button></div>'+
-'</div>'}
-function loadHarmony(force){var a=ST.cur;if(!a||!a.huawei_harmony_package)return;
-var sel=$("phv"),retry=$("phvRetry");if(!sel)return;
-if(!force&&ST.HVAPP===a.id&&ST.HV){renderHarmonySel();return}
-if(retry)retry.classList.add("hide");
-sel.innerHTML='<option value="">加载中…</option>';
-api("/api/harmony/versions?app_id="+encodeURIComponent(a.id)).then(function(r){
-if(!sel||!ST.cur||ST.cur.id!==a.id)return;
-if(!r||!r.ok){sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");logFailure(r,"鸿蒙构建版本拉取失败：");return}
-var rows=r.versions||[];ST.HV=rows;ST.HVAPP=a.id;
-if(!rows.length){sel.innerHTML='<option value="">没有已上传的版本</option>';return}
-renderHarmonySel()}).catch(function(e){if(!sel||!ST.cur||ST.cur.id!==a.id)return;sel.innerHTML='<option value="">加载失败</option>';if(retry)retry.classList.remove("hide");lg("鸿蒙构建版本拉取异常: "+e,"err")})}
-function renderHarmonySel(){var sel=$("phv"),rows=ST.HV||[];if(!sel)return;
-var h='<option value="">不提交 Harmony（只发 Android 华为包）</option>';
-rows.forEach(function(v,i){var s=(v.version_name||"?")+" / "+(v.version_code==null?"?":v.version_code)+(v.build_version?" / 构建 "+v.build_version:"");
-h+='<option value="'+i+'">'+esc(s)+'</option>'});
-sel.innerHTML=h}
+// 每种包独立选择来源。换应用、换来源或重选时换掉状态对象；旧响应不能写入新选择。
+function buildSlotHTML(a,kind,title){
+  var sources=[];
+  if(isAdmin()&&!a.query_only&&(a.jenkins_kinds||[]).includes(kind))sources.push(["jenkins","Jenkins"]);
+  if(kind==="app")sources.push(["draft","华为草稿"]);
+  sources.push(["local","本地上传"]);
+  ST.buildsByKind[kind]={kind:kind,appId:a.id,source:sources[0][0]};
+  var tabs=sources.length===1?"":'<div class="build-tabs" role="group" aria-label="'+title+' 来源">'+sources.map(function(item,i){
+    return '<button type="button" data-source="'+item[0]+'" aria-pressed="'+(i===0)+'" onclick="switchBuildSource(\''+kind+'\',this.dataset.source)">'+item[1]+'</button>';
+  }).join("")+'</div>';
+  return '<div class="build-slot" id="slot-'+kind+'"><div class="build-top"><b>'+title+'</b>'+tabs+'</div>'+
+    '<div class="build-line" id="line-'+kind+'"></div><div class="build-note" id="note-'+kind+'" role="status" aria-live="polite"></div>'+
+    (kind==='app'?'<div id="harmonyCheck" role="status" aria-live="polite"></div>':'')+'</div>';
+}
+function currentBuild(slot){return ST.cur&&ST.cur.id===slot.appId&&ST.buildsByKind[slot.kind]===slot}
+function buildNote(slot,text,tone){
+  if(!currentBuild(slot))return;
+  if(slot.kind==='app')$('harmonyCheck').replaceChildren();
+  var el=$("note-"+slot.kind);el.dataset.tone=tone||"";
+  el.innerHTML=text?'<span>'+esc(text)+(slot.alpha?'<br><strong class="build-risk">文件名含 alpha，请确认是正式环境。</strong>':'')+'</span>':"";
+  if(slot.path||slot.harmony||slot.pending)el.innerHTML+='<button type="button" class="build-clear" aria-label="清除 '+slot.kind.toUpperCase()+' 选择" onclick="resetBuild(\''+slot.kind+'\')">清除</button>';
+  if(slot.harmony&&slot.harmony.artifact_path&&!slot.pending)el.innerHTML+='<button type="button" class="secondary sm" style="flex-shrink:0" onclick="saveHarmonyDraft()">仅保存草稿</button>';
+}
+function resetBuild(kind,source){
+  var old=ST.buildsByKind[kind];
+  var slot=ST.buildsByKind[kind]={kind:kind,appId:old.appId,source:source||old.source,changed:true};
+  if(!source)slot.items=old.items;
+  delete ST.META[kind];renderVerAlert();
+  if(old.transfer)old.transfer.abort();
+  renderBuildSource(kind);
+}
+function switchBuildSource(kind,source){if(ST.buildsByKind[kind].source!==source)resetBuild(kind,source)}
+function buildOption(item,source){
+  if(source==="draft")return formatBuildVersion(item)+(item.build_version?" · 构建 "+item.build_version:"")+(item.state===7?" · 草稿":"");
+  var date=item.timestamp?new Date(item.timestamp).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):"";
+  var build=item.version_code!=null?(item.version_name||"")+"（"+item.version_code+"）":"";
+  return (build?build+" · ":"")+"#"+item.number+" · "+date+(!build||/alpha|debug|beta|test/i.test(item.file_name)?" · "+item.file_name:"");
+}
+function renderBuildSource(kind){
+  var slot=ST.buildsByKind[kind],local=slot.source==="local",draft=slot.source==="draft",label=kind.toUpperCase();
+  $("slot-"+kind).querySelectorAll("[data-source]").forEach(function(btn){btn.setAttribute("aria-pressed",String(btn.dataset.source===slot.source))});
+  var line=$("line-"+kind);buildNote(slot,"");
+  if(!isAdmin()||ST.cur.query_only){line.innerHTML='<span class="muted">只读</span>';return}
+  if(local){
+    line.innerHTML='<input id="p'+kind+'" aria-label="'+label+' 文件" '+(kind==="app"?'readonly placeholder="请选择签名 .app 文件"':'placeholder="上传文件或输入服务端路径" onchange="choosePath(\''+kind+'\',this.value)"')+'>'+
+      '<button type="button" class="sm secondary" onclick="selBuild(\''+kind+'\')">上传…</button>';
+    if(!slot.changed&&ST.cur[kind+"_build"]&&ST.cur[kind+"_exists"])buildNote(slot,"默认使用已保存的包："+bn(ST.cur[kind+"_build"]));
+    return;
+  }
+  line.innerHTML='<select id="'+(draft?'phv':'jenkins-'+kind)+'" aria-label="'+label+(draft?' 华为版本':' Jenkins 构建')+'" onchange="selectBuild(\''+kind+'\',this.value)"><option value="">加载中…</option></select>'+
+    '<button type="button" class="sm secondary" aria-label="刷新 '+label+' 构建" onclick="resetBuild(\''+kind+'\',\''+slot.source+'\')">刷新</button>';
+  var select=line.querySelector("select");
+  function populate(items){
+    if(!currentBuild(slot))return;
+    slot.items=items;select.removeAttribute("aria-busy");
+    var prompt=items.length?(draft?"不提交鸿蒙（本次跳过）":"请选择 Jenkins 构建"):"暂无可选构建";
+    select.innerHTML='<option value="">'+prompt+'</option>'+items.map(function(item,index){
+      var text=buildOption(item,slot.source);return '<option value="'+index+'" title="'+esc(item.file_name||"")+'">'+esc(text)+'</option>';
+    }).join("");
+  }
+  if(slot.items){populate(slot.items);return}
+  select.setAttribute("aria-busy","true");
+  var endpoint=draft?"/api/harmony/versions?":"/api/jenkins/builds?kind="+kind+"&";
+  var listUrl=endpoint+"app_id="+encodeURIComponent(slot.appId);
+  async function previewVersions(){
+    // 分批更新选项文字，不重建下拉框，不改变当前选择。
+    var missing=slot.items.filter(function(item){return item.version_code==null});
+    for(var i=0;i<missing.length&&currentBuild(slot);i+=5){
+      var query=missing.slice(i,i+5).map(function(item){return "&preview="+encodeURIComponent(item.id)}).join("");
+      var response=await api(listUrl+query);
+      if(!currentBuild(slot)||!response.ok)return;
+      var versions=new Map(response.builds.map(function(item){return [item.id,item]}));
+      slot.items.forEach(function(item,index){
+        var updated=versions.get(item.id);
+        if(!updated||updated.version_code==null)return;
+        Object.assign(item,updated);select.options[index+1].textContent=buildOption(item,slot.source);
+      });
+    }
+  }
+  api(listUrl).then(function(r){
+    if(!r.ok)throw new Error(r.hint||r.error||"请刷新重试");
+    populate(draft?(r.versions||[]).filter(function(v){return v.state===7&&v.release_type===1&&v.package_id}):(r.builds||[]));
+    if(!draft&&currentBuild(slot))previewVersions().catch(function(){/* 仍可选包并完整解析 */});
+  }).catch(function(err){
+    if(!currentBuild(slot))return;
+    select.removeAttribute("aria-busy");select.innerHTML='<option value="">加载失败</option>';
+    buildNote(slot,err.message+"，可改用本地上传。","error");
+  });
+}
+function formatBuildVersion(meta){return (meta.version_name||"版本未知")+"（"+(meta.version_code==null?"未知":meta.version_code)+"）"}
+function buildSourceLabel(slot){return slot.source==="jenkins"?"Jenkins #"+slot.item.number:slot.source==="draft"?"华为已关联版本":slot.manual?"服务端路径":"本地上传"}
+function beginBuild(kind){
+  var old=ST.buildsByKind[kind];
+  var slot=ST.buildsByKind[kind]={kind:kind,appId:old.appId,source:old.source,items:old.items,changed:true,pending:true};
+  if(old.transfer)old.transfer.abort();
+  delete ST.META[kind];renderVerAlert();return slot;
+}
+function buildFailed(slot,error){
+  if(!currentBuild(slot))return;
+  var message=error.message||String(error);resetBuild(slot.kind);
+  buildNote(ST.buildsByKind[slot.kind],message,"error");lg(slot.kind.toUpperCase()+"："+message,"err");
+}
+function selectBuild(kind,value){
+  if(value===""){resetBuild(kind);return}
+  var slot=beginBuild(kind),item=slot.item=slot.items[Number(value)];
+  if(slot.source==="draft"){slot.harmony=item;slot.pending=false;buildNote(slot,"将提交华为当前关联版本");return}
+  buildNote(slot,"正在下载并解析 #"+item.number+"…");
+  api("/api/jenkins/download",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:slot.appId,kind:kind,id:item.id})})
+    .then(function(r){return acceptBuild(slot,r,item.file_name)}).catch(function(e){buildFailed(slot,e)});
+}
 function row(k,v){return'<div class=row><span class=k>'+esc(k)+'</span><span class=v>'+v+"</span></div>"}
 function fp(t){var a=ST.cur;if(!a)return;api("/api/files").then(function(f){var l=(f&&f[t])||[];if(!l.length){toast("未检测到"+t.toUpperCase()+"文件","err");return}
 var h='<div class="overlay" onclick="if(event.target===this)cm()"><div class="modal"><h3 class="section-title" style="margin-bottom:var(--space-2)">选择 '+t.toUpperCase()+" 文件</h3>";(l||[]).forEach(function(x){var z=x.size>1e6?(x.size/1e6).toFixed(1)+" MB":Math.max(1,Math.round(x.size/1e3))+" KB";h+='<div class="file-item" role="button" tabindex="0" data-type="'+t+'" data-path="'+esc(x.path)+'" onclick="pick(this)"><span class="fname">'+esc(x.name)+'</span><span class="muted">'+z+"</span></div>"});h+='<div style="margin-top:var(--space-2);text-align:right"><button class="secondary" onclick="cm()">取消</button></div></div></div>';var d=document.createElement("div");d.innerHTML=h;document.body.appendChild(d.firstElementChild)})}
-function pick(el){var t=el.dataset.type,p=el.dataset.path;var inp=$(t==="aab"?"paab":"papk");inp.value=bn(p);inp.dataset.path=p;cm();toast("已选: "+bn(p));if(ST.cur)autoMeta(p,ST.cur.id,t)}
-function selBuild(t){var inp=document.createElement("input");inp.type="file";inp.accept=t==="aab"?".aab":".apk";inp.onchange=function(){if(!inp.files||!inp.files[0])return;onFileChosen(t,inp.files[0])};inp.click()}
-// 上传 APK/AAB：文件要先传到部署主机再解析包信息，期间显示等待动画（带上传百分比）。
-// 上传遮罩 id=upOv，cm()/clh() 关弹窗时不会误删它
-function upShow(label,name){upHide();var d=document.createElement("div");d.innerHTML='<div class="overlay" id="upOv"><div class="modal"><div style="display:flex;justify-content:center"><div class="spinner" role="status" aria-label="上传中"></div></div><div class="up-txt">正在上传 '+esc(label)+'：'+esc(name)+'</div><div class="up-sub" id="upSub">准备上传…</div></div></div>';document.body.appendChild(d.firstElementChild)}
-function upStage(t){var e=$("upSub");if(e)e.textContent=t}
-function upHide(){var e=$("upOv");if(e)e.remove()}
-function onFileChosen(t,file){if(!ST.cur){return}var label=(t==="aab"?"AAB":"APK");busy(true);upShow(label,file.name);lg("上传 "+label+": "+file.name+" …");
-var fd=new FormData();fd.append("type",t);fd.append("file",file);
-// 用 XHR 而非 fetch：需要上传进度回调
-var xh=new XMLHttpRequest();xh.open("POST","/api/build/upload");
-xh.upload.onprogress=function(e){if(e.lengthComputable&&e.total)upStage("已上传 "+Math.round(e.loaded/e.total*100)+"%（"+(e.loaded/1048576).toFixed(1)+" / "+(e.total/1048576).toFixed(1)+" MB）")};
-var fail=function(msg){upHide();busy(false);lg("上传失败: "+msg,"err");toast("上传失败："+msg,"err")};
-xh.onload=function(){var res={};try{res=JSON.parse(xh.responseText)}catch(e){}if(xh.status===401){upHide();busy(false);showLogin();return}
-if(xh.status>=300||!res.ok){fail((res&&res.error)||("HTTP "+xh.status));return}
-upStage("上传完成，正在解析包信息…");
-var inp=$(t==="aab"?"paab":"papk");inp.value=bn(res.path);inp.dataset.path=res.path;lg("已保存: "+bn(res.path),"ok");
-autoMeta(res.path,ST.cur.id,t).then(function(){upHide();busy(false);toast("已选择 "+label+": "+file.name)},function(){upHide();busy(false);toast("已选择 "+label+": "+file.name)})};
-xh.onerror=function(){fail("网络错误")};
-xh.send(fd)}
+function pick(el){var kind=el.dataset.type;cm();switchBuildSource(kind,"local");choosePath(kind,el.dataset.path)}
+function choosePath(kind,value){
+  var path=value.trim();if(!path){resetBuild(kind);return}
+  var slot=beginBuild(kind);slot.manual=true;buildNote(slot,"正在解析服务端文件…");
+  acceptBuild(slot,{ok:true,path:path},bn(path)).catch(function(e){buildFailed(slot,e)});
+}
+function selBuild(kind){
+  var slot=ST.buildsByKind[kind],input=document.createElement("input");input.type="file";input.accept="."+kind;
+  input.onchange=function(){if(currentBuild(slot)&&input.files[0])onFileChosen(kind,input.files[0])};input.click();
+}
+function onFileChosen(kind,file){
+  var slot=beginBuild(kind),fd=new FormData();fd.append("type",kind);fd.append("file",file);
+  var xh=slot.transfer=new XMLHttpRequest();xh.open("POST","/api/build/upload?app_id="+encodeURIComponent(slot.appId));
+  $("p"+kind).value=file.name;buildNote(slot,"准备上传…");
+  xh.upload.onprogress=function(e){if(e.lengthComputable&&e.total)buildNote(slot,e.loaded===e.total?"上传完成，正在解析…":"上传中 "+Math.round(e.loaded/e.total*100)+"% · "+(e.total/1048576).toFixed(1)+" MB")};
+  xh.onload=function(){
+    if(!currentBuild(slot))return;
+    var r={};try{r=JSON.parse(xh.responseText)}catch(e){}
+    if(xh.status===401)showLogin();
+    if(xh.status>=300||!r.ok){buildFailed(slot,r.hint||r.error||"上传失败，请重试");return}
+    acceptBuild(slot,r,file.name).catch(function(e){buildFailed(slot,e)});
+  };
+  xh.onerror=function(){buildFailed(slot,"上传失败，请检查网络后重试")};xh.send(fd);
+}
+async function acceptBuild(slot,r,name){
+  if(!currentBuild(slot))return;
+  var kind=slot.kind,path=r.path;
+  if(!r.ok||!path||(r.type&&r.type!==kind))throw new Error(r.hint||r.error||"未获取到正确的构建文件");
+  if(r.artifact&&r.artifact.id!==slot.item.id)throw new Error("构建不一致，请重新选择");
+  var meta=kind==="app"?r.harmony_version:r.meta;
+  if(kind==="app"&&(!meta||!meta.artifact_path||!meta.sha256))throw new Error("鸿蒙文件解析失败，请检查签名包");
+  if(!meta)meta=await api("/api/apk/meta",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:path})});
+  if(!currentBuild(slot))return;
+  if(meta.ok===false||meta.error)throw new Error(meta.error||"版本解析失败");
+  var expected=kind==="app"?ST.cur.huawei_harmony_package:ST.cur.package_name;
+  var real=(r.meta&&r.meta.package_name)||meta.package_name;
+  if(expected&&real&&expected!==real)throw new Error("包名不符："+real+"，应为 "+expected);
+  if(kind!=="app"){
+    var fields={app_id:slot.appId};fields[kind+"_build"]=path;
+    if(meta.version_name)fields.version_name=meta.version_name;
+    if(meta.version_code!=null)fields.version_code=meta.version_code;
+    var saved=await api("/api/apps/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(fields)});
+    if(!currentBuild(slot))return;
+    if(!saved.ok)throw new Error(saved.error||"无法保存构建路径");
+    ST.cur[kind+"_exists"]=true;ST.cur[kind+"_build"]=path;
+    metaRec(kind,meta);
+  }else slot.harmony=meta;
+  slot.path=path;slot.name=name;slot.meta=meta;slot.pending=false;slot.alpha=/alpha/i.test(name);
+  if(slot.source==="local"){var input=$("p"+kind);input.value=name;input.dataset.path=path}
+  var summary=buildSourceLabel(slot)+" · "+formatBuildVersion(meta)+(real?" · "+real:"");
+  buildNote(slot,summary);lg(kind.toUpperCase()+"："+summary,"ok");
+  if(kind==='app')previewHarmonyDraft(slot);
+}
+async function requestHarmonyPlan(appId,selection){
+  var result=await api('/api/harmony/plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({app_id:appId,harmony_version:selection})});
+  if(!result.ok||!result.plan)throw new Error(result.error||'未能读取华为草稿');
+  return result.plan;
+}
+async function previewHarmonyDraft(slot){
+  if(!currentBuild(slot))return;
+  var box=$('harmonyCheck');
+  function show(tone,title,detail){
+    var heading=document.createElement('b');heading.textContent=title;
+    box.dataset.tone=tone;box.replaceChildren(heading,detail);
+  }
+  box.textContent='正在核对华为草稿和线上版本…';
+  try{
+    var plan=await requestHarmonyPlan(slot.appId,slot.harmony);
+    if(!currentBuild(slot))return;
+    if(plan.mode==='choose')show('choose','与华为草稿版本一致：'+formatBuildVersion(plan),'尚未确认文件相同。保存或提审时可选择沿用草稿或重新上传。');
+    else if(plan.mode==='reuse')show('reuse','与华为草稿文件一致','已核对文件摘要和关联记录，无需重复上传。');
+    else if(plan.package_id)show('upload','华为草稿：'+formatBuildVersion(plan),'确认保存或提审后，将替换为所选的 '+formatBuildVersion(slot.harmony)+'。');
+    else show('upload','华为暂无已绑定的软件包','确认保存或提审后才会上传所选文件。');
+  }catch(error){
+    if(!currentBuild(slot))return;
+    show('error','华为草稿核对未通过',error.message+' ');
+    var retry=document.createElement('button');retry.type='button';retry.className='build-clear';retry.textContent='重新核对';retry.onclick=function(){previewHarmonyDraft(slot)};box.appendChild(retry);
+  }
+}
 function cm(){document.querySelectorAll(".overlay").forEach(function(e){if(e.id!=="toast"&&e.id!=="upOv")e.remove()})}
-function publishPlatsHTML(){var app=ST.cur||{};var pubs=(ST.platforms||[]).filter(function(p){return p.platform!=="apple"||app.apple_ready});var labelMap={huawei:"华为",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"};return pubs.map(function(p){var nm=labelMap[p.platform]||p.display_name;var badge=p.availability==="ready"?"":"(骨架)";return '<label class=plat-item><input type=checkbox class=plat-cb value="'+p.platform+'" onchange="syncGoogleOpts()"><span>'+nm+'</span>'+badge+'</label>'}).join("")}
+function platformChoices(query){
+  var app=ST.cur||{},allowed=(query?app.query_platforms:app.publish_platforms)||[];
+  var order=['apple','huawei','oppo','vivo','xiaomi','honor','google','qq'];
+  var labels={huawei:'华为',oppo:'OPPO',vivo:'VIVO',xiaomi:'小米',honor:'荣耀',google:'Google Play',apple:'Apple',qq:'应用宝'};
+  var choices=(ST.platforms||[]).filter(function(p){return allowed.includes(p.platform)});
+  if(query)choices.sort(function(a,b){return order.indexOf(a.platform)-order.indexOf(b.platform)});
+  if(!choices.length)return '<span class="muted">'+(query?'暂无可查询的平台':app.query_only?'该应用仅支持查询':'暂无可提审的平台')+'</span>';
+  return choices.map(function(p){
+    var attrs=query?'class="status-plat-cb" checked':'class="plat-cb" onchange="syncGoogleOpts()"';
+    return '<label class="plat-item"><input type="checkbox" '+attrs+' value="'+esc(p.platform)+'"><span>'+esc(labels[p.platform]||p.display_name)+'</span></label>';
+  }).join('');
+}
+function publishPlatsHTML(){return platformChoices(false)}
 function platAll(on){document.querySelectorAll(".plat-cb").forEach(function(c){c.checked=!!on});syncGoogleOpts()}
-function selPlats(){var arr=[];document.querySelectorAll(".plat-cb:checked").forEach(function(c){arr.push(c.value)});return arr.length?arr.join(","):"all"}
+function selPlats(){var arr=[];document.querySelectorAll(".plat-cb:checked").forEach(function(c){arr.push(c.value)});return arr.join(",")}
 // === App状态查询卡：勾选独立于发布平台（Apple 也在其中） ===
-function statusPlatsHTML(){var order=["apple","huawei","oppo","vivo","xiaomi","honor","google","qq"];var labelMap={huawei:"华为",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",qq:"应用宝",apple:"Apple"};var ps=(ST.platforms||[]).slice().sort(function(a,b){var ai=order.indexOf(a.platform),bi=order.indexOf(b.platform);return (ai===-1?99:ai)-(bi===-1?99:bi)});return ps.map(function(p){var nm=labelMap[p.platform]||p.display_name;var badge=p.availability==="ready"?"":"(骨架)";return '<label class=plat-item><input type=checkbox class=status-plat-cb value="'+p.platform+'" checked><span>'+nm+'</span>'+badge+'</label>'}).join("")}
+function statusPlatsHTML(){return platformChoices(true)}
 function statusPlatAll(on){document.querySelectorAll(".status-plat-cb").forEach(function(c){c.checked=!!on})}
-function statusSelPlats(){var arr=[];document.querySelectorAll(".status-plat-cb:checked").forEach(function(c){arr.push(c.value)});return arr.length?arr.join(","):"all"}
-function autoMeta(path,appId,type){type=type||(path.toLowerCase().endsWith(".aab")?"aab":"apk");
-return api("/api/apk/meta",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:path})}).then(function(r){if(!r.ok){lg((type==="aab"?"AAB":"APK")+"解析失败: "+(r.error||"失败"),"err");return}
-var a=ST.cur;var al=$("papkAlert");var msg="";
-var exp=((a&&a.package_name)||"").trim();var real=(r.package_name||"").trim();
-if(exp&&real){if(real!==exp){msg='<span style="color:var(--err)">'+iconSvg("warn")+' 包名不一致：安装包='+esc(real)+' vs 配置='+esc(exp)+'</span>';lg("包名不一致! "+real+" ≠ "+exp,"err");if(al)al.innerHTML=msg}
-else{msg='<span style="color:var(--ok)">'+iconSvg("check")+' 包名一致：'+esc(real)+'</span>';lg("包名一致: "+real,"ok");if(al)al.innerHTML=msg}}
-// 版本信息回填（AAB / APK 都会解析 versionName、versionCode）
-metaRec(type,r);
-// 保存选择路径 + 版本到目录
-var fields={app_id:appId};if(type==="aab")fields.aab_build=path;else fields.apk_build=path;
-if(r.version_name)fields.version_name=r.version_name;
-if(r.version_code!=null)fields.version_code=r.version_code;
-return api("/api/apps/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(fields)}).then(function(ur){lg("已保存 "+(type==="aab"?"AAB":"APK")+" 路径与版本","ok");var cp=(ur&&ur.cleanup)||null;if(cp&&cp.removed&&cp.removed.length){var mb=(cp.freed/1048576).toFixed(1);lg("已自动清理 "+cp.removed.length+" 个未引用旧包, 释放 "+mb+"MB","ok");toast("清理了 "+cp.removed.length+" 个旧包 ("+mb+"MB)")}if(ST.cur&&ST.cur.id===appId){
-// 注意: r 是外层 APK 解析结果(含 version_name/version_code); ur 是本次 update 响应(含 cleanup)
-ST.cur.version_name=r.version_name||ST.cur.version_name;ST.cur.version_code=(r.version_code!=null?r.version_code:ST.cur.version_code);
-// 本次已上传并绑定安装包 → 标记存在，切走再回来仍能显示版本号
-if(type==="aab")ST.cur.aab_exists=true;else ST.cur.apk_exists=true;
-// 就地更新应用信息显示（不整卡重渲染，避免打断其他操作）；头部不放版本徽标，版本在下方信息行展示
-var rows=document.querySelectorAll('#appc .card .row');rows.forEach(function(ro){var k=ro.querySelector('.k');if(!k)return;if(k.textContent==='versionName'&&r.version_name){var v=ro.querySelector('.v');if(v)v.textContent=r.version_name}if(k.textContent==='versionCode'&&r.version_code!=null){var v2=ro.querySelector('.v');if(v2)v2.textContent=r.version_code}});
-}})
-})}
+function statusSelPlats(){var arr=[];document.querySelectorAll(".status-plat-cb:checked").forEach(function(c){arr.push(c.value)});return arr.join(",")}
 // AAB/APK 版本一致性提示：只提示、不拦截（有时 Google 与国内平台确实用不同包）
 // 保存应用专属通知群（留空=清除，回退全局通知群）
 function saveNotifyChat(){var a=ST.cur;if(!a)return;var el=$("pnc");if(!el)return;
@@ -513,15 +669,19 @@ var ph={zh:"更新说明（中文）",tw:"更新說明（繁體）",en:"Release 
 $("ipn").value=ST.l10nNotes[lang]||"";$("ipn").placeholder=ph[lang]||ph.zh;
 [["tabZh","zh"],["tabTw","tw"],["tabEn","en"]].forEach(function(p){var b=$(p[0]);if(b)b.classList.toggle("active",lang===p[1])})}
 function dpub(){var a=ST.cur;if(!a||!a.package_name){toast("请选择应用（需配包名）","err");return}
-var ab_in=(($("paab")||{}).dataset||{}).path||"",ap_in=(($("papk")||{}).dataset||{}).path||"";
+var slots=ST.buildsByKind;
+if(Object.values(slots).some(function(slot){return slot.pending})){toast("构建文件正在处理，请稍后再提交","err");return}
+// 保留未配置 Jenkins 的原有目录路径；主动清除或切换来源后绝不静默回退到旧包。
+function savedPath(kind){var slot=slots[kind];return !slot.changed&&slot.source==="local"&&a[kind+"_exists"]?a[kind+"_build"]||"":""}
+var ab_in=slots.aab.path||savedPath("aab"),ap_in=slots.apk.path||"",defaultApk=savedPath("apk");
 if(ST.l10nNotes)ST.l10nNotes[ST.l10nLang||"zh"]=$("ipn").value;
 var zhNotes=(ST.l10nNotes&&ST.l10nNotes.zh||"").trim(),twNotes=(ST.l10nNotes&&ST.l10nNotes.tw||"").trim(),enNotes=(ST.l10nNotes&&ST.l10nNotes.en||"").trim();
 var l10n={};if(zhNotes)l10n["zh-CN"]=zhNotes;if(twNotes)l10n["zh-TW"]=twNotes;if(enNotes)l10n["en-US"]=enNotes;
-var plats=selPlats(),plist=plats==="all"?[]:plats.split(",").map(function(s){return s.trim()});
+var plats=selPlats();if(!plats){toast("请先勾选提审平台","err");return}
+var plist=plats.split(",");
 var needAab=plats==="all"||plist.indexOf("google")>=0;
 // 华为：有 APK 就同时发 Android 包；只选华为时可只提交 Harmony（不传本机 APK）
-var hv=null,hvSel=$("phv");
-if(hvSel&&hvSel.value!=="")hv=(ST.HV||[])[parseInt(hvSel.value,10)]||null;
+var hv=(slots.app&&slots.app.harmony)||null;
 var huaweiSel=plats==="all"||plist.indexOf("huawei")>=0;
 if(hv&&!a.huawei_harmony_package){toast("该应用未配置 Harmony 包，无法提交 Harmony","err");return}
 if(hv&&plats!=="all"&&plist.indexOf("huawei")<0){toast("已选择 Harmony 构建版本，请勾选华为平台","err");return}
@@ -529,16 +689,16 @@ if(hv&&plats!=="all"&&plist.indexOf("huawei")<0){toast("已选择 Harmony 构建
 var gcb=document.querySelector('.plat-cb[value="google"]'),gOK=!!gcb&&!gcb.disabled;
 var needApk=plats==="all"||plist.some(function(p){return ["oppo","vivo","xiaomi","honor","qq"].indexOf(p)>=0});
 var needAab0=plats==="all"?gOK:(plist.indexOf("google")>=0);
-var hasApk=!!(ap_in||a.apk_build),hasAab=!!(ab_in||a.aab_build);
+var hasApk=!!(ap_in||defaultApk),hasAab=!!ab_in;
 if((needApk&&!hasApk)||(needAab0&&!hasAab)){
 var miss=[];if(needApk&&!hasApk)miss.push("APK");if(needAab0&&!hasAab)miss.push("AAB");
-toast("请上传 "+miss.join(" 或 ")+" 包后再提交审核","err");
+toast("请先选择或上传 "+miss.join("、")+" 包","err");
 lg("未发起提审：缺少安装包 "+miss.join(" / ")+(plats==="all"?"（未勾选平台=默认发全部平台，需要对应安装包；只发鸿蒙/Apple 请直接勾选华为/Apple）":""),"err");
 return}
 var apkMandatory=plats==="all"||plist.some(function(p){return ["oppo","vivo","xiaomi","honor","qq"].indexOf(p)>=0});
 var apkPath="";
-if(apkMandatory)apkPath=ap_in||a.apk_build||"";
-else if(huaweiSel)apkPath=hv?(ap_in||""):(ap_in||a.apk_build||"");
+if(apkMandatory)apkPath=ap_in||defaultApk;
+else if(huaweiSel)apkPath=hv?(ap_in||""):(ap_in||defaultApk);
 if(huaweiSel&&!apkPath&&!hv){toast("请上传 APK 或选择 Harmony 构建版本","err");return}
 if(hv)lg(apkPath?"华为将同时发布 Android 包并提交 Harmony "+(hv.version_name||""):"华为仅提交 Harmony "+(hv.version_name||"")+"（未提供 APK）","ok");
 // Apple：选了 TestFlight 构建才提交，必须勾选 App Store（未勾平台=全部时不强制）
@@ -556,12 +716,42 @@ var artTxt=art==="FOLLOW"?(otv?"定时（跟随定时上线 "+otv.replace("T"," 
 if(ab)lg("Apple 将提交构建 "+(ab.version_name||"")+" ("+(ab.build_number||"")+")，发布方式："+artTxt,"ok");
 var artType=art==="FOLLOW"?(otv?"SCHEDULED":"AUTOMATIC"):art;
 // 版本名/versionCode 不再单独展示（构建版本已在各平台信息区显示）：取本次解析的包信息，回落到目录配置
-var _m=ST.META||{},_mv=(_m.apk&&_m.apk.vn?_m.apk:(_m.aab&&_m.aab.vn?_m.aab:null))||{};
+var _m=ST.META||{},_mv=(apkPath&&_m.apk)||(needAab&&_m.aab)||(!apkPath&&!needAab&&hv?{vn:hv.version_name,vc:hv.version_code}:{});
 var _vn=(_mv.vn||a.version_name||"").trim(),_vc=(_mv.vc!==undefined&&_mv.vc!==""?_mv.vc:a.version_code);
-var body={app_id:a.id,platform:plats,dry_run:false,auto_review:true,release_mode:$("iprm").value,version_name:_vn,version_code:(_vc==null||_vc===""?null:(parseInt(_vc,10)||null)),release_notes:zhNotes,release_notes_l10n:l10n,track:$("ipv").value,aab_path:(needAab?(ab_in||a.aab_build||""):""),apk_path:apkPath,harmony_version:hv,apple_build:ab,apple_release_type:(ab?artType:""),online_time:otv};
+var body={app_id:a.id,platform:plats,dry_run:false,auto_review:true,release_mode:$("iprm").value,version_name:_vn,version_code:(_vc==null||_vc===""?null:(parseInt(_vc,10)||null)),release_notes:zhNotes,release_notes_l10n:l10n,track:$("ipv").value,aab_path:(needAab?(ab_in):""),apk_path:apkPath,harmony_version:hv,apple_build:ab,apple_release_type:(ab?artType:""),online_time:otv};
 confirmPub(body,plist,ab,hv)}
 // 发布二次确认：列出本次勾选的平台 + 发布方式（轨道 / Google 发布方式 / 定时时间或立即发布），
 // 「取消」只关弹窗不发布，「确定」才真正发起
+function saveHarmonyDraft(){
+  var slot=ST.buildsByKind.app,hv=slot&&slot.harmony;
+  if(!hv||!hv.artifact_path||slot.pending||!currentBuild(slot))return;
+  confirmPub({app_id:slot.appId,platform:'huawei',harmony_draft_only:true,auto_review:false,
+    version_name:hv.version_name,version_code:hv.version_code,harmony_version:hv},['huawei'],null,hv);
+}
+async function checkHarmonyPlan(body,modal){
+  var box=modal.querySelector('#harmonyPlan'),ok=modal.querySelector('#pubCfOk');
+  ok.disabled=true;
+  try{
+    var plan=await requestHarmonyPlan(body.app_id,body.harmony_version);
+    if(!modal.isConnected||ST.PUBBODY!==body)return;
+    body.harmony_plan=plan;
+    var draft=body.harmony_draft_only;
+    box.textContent=plan.package_id?'华为当前草稿：'+formatBuildVersion(plan):'华为当前没有已绑定的草稿包';
+    var hint=document.createElement('p');box.appendChild(hint);
+    function choose(action){
+      body.harmony_action=action;ok.disabled=!action;
+      hint.className=action==='upload'?'build-risk':'';
+      hint.textContent=action==='upload'?(plan.package_id?'将上传所选文件，替换当前草稿中的软件包。':'将上传所选文件并绑定到正式草稿。'):
+        action==='reuse'?(plan.mode==='reuse'?'已核对文件摘要和草稿关联，无需重复上传。':'沿用华为现有软件包，不上传本次选择的文件。'):'构建号相同，但无法确认文件相同。请明确选择处理方式。';
+      ok.textContent=draft?(action==='reuse'?'保留现有草稿':'确认保存草稿'):(action==='upload'?'上传并提审':'确认提审');
+    }
+    if(plan.mode==='choose'){
+      var sel=document.createElement('select');sel.setAttribute('aria-label','同版本鸿蒙包处理方式');
+      sel.add(new Option('请选择处理方式',''));sel.add(new Option('沿用华为现有草稿，不上传','reuse'));sel.add(new Option('重新上传所选文件，替换草稿包','upload'));
+      sel.onchange=function(){choose(sel.value)};box.appendChild(sel);choose('');
+    }else choose(plan.mode);
+  }catch(e){box.textContent='核对失败：'+e.message+'。请取消后重试。';box.className='build-risk'}
+}
 function confirmPub(body,plist,ab,hv){var a=ST.cur;var nm={huawei:"华为",oppo:"OPPO",vivo:"VIVO",xiaomi:"小米",honor:"荣耀",google:"Google Play",apple:"Apple",qq:"应用宝"};
 var plats=body.platform==="all"?["全部平台"]:(plist||[]).map(function(p){return nm[p]||p});
 var hasG=body.platform==="all"||plist.indexOf("google")>=0;
@@ -570,21 +760,44 @@ var rmSel=$("iprm"),rmTxt=(rmSel&&rmSel.selectedIndex>=0?rmSel.options[rmSel.sel
 var ot=(body.online_time||"").trim();
 var rows='<div class="cf-row"><span class="k">应用</span><span class="v">'+esc(a.name||a.id)+'</span></div>'+
 '<div class="cf-row"><span class="k">发布平台</span><span class="v">'+esc(plats.join("、"))+'</span></div>';
-if(hv)rows+='<div class="cf-row"><span class="k">华为鸿蒙</span><span class="v">'+esc((hv.version_name||"?")+" ("+(hv.version_code==null?"?":hv.version_code)+")")+'</span></div>';
-// Apple 跟随「定时上线」时和其他平台行为一致，不单列；只有行为不同（立即上线 / 手动）才显示这一行
+function buildRow(kind,label,path){
+  var slot=ST.buildsByKind[kind],meta=slot.meta||slot.harmony,name=slot.name||bn(path);
+  var source=meta?buildSourceLabel(slot):"目录已保存";
+  var value=source+" · "+(meta?formatBuildVersion(meta):name);
+  var warning=slot.alpha||/alpha/i.test(name)?'<br><strong class="build-risk">文件名含 alpha，请核对发布环境</strong>':"";
+  return '<div class="cf-row"><span class="k">'+label+'</span><span class="v">'+esc(value)+(meta&&name?'<br><span class="muted">'+esc(name)+'</span>':'')+warning+'</span></div>';
+}
+if(body.apk_path)rows+=buildRow("apk","国内 APK",body.apk_path);
+if(body.aab_path)rows+=buildRow("aab","Google AAB",body.aab_path);
+if(hv)rows+=buildRow("app","华为鸿蒙",hv.artifact_path);
+var draftOnly=body.harmony_draft_only===true,needsPlan=!!(hv&&hv.artifact_path);
+if(needsPlan)rows+='<div id="harmonyPlan" role="status">正在核对华为草稿和线上版本…</div>';
+// Apple 和 Google 各自展示发布方式，避免把其他平台的时间误读为全局设置。
 if(ab)rows+='<div class="cf-row"><span class="k">Apple 构建</span><span class="v">'+esc((ab.version_name||"")+" ("+(ab.build_number||"")+")")+'</span></div>';
-if(ab&&(body.apple_release_type==="MANUAL"||(body.apple_release_type==="AUTOMATIC"&&ot)))rows+='<div class="cf-row"><span class="k">Apple 发布方式</span><span class="v">'+esc(body.apple_release_type==="MANUAL"?"手动发布（审核通过后不会自动上线）":"立即上线（忽略下方定时时间）")+'</span></div>';
-if(hasG)rows+='<div class="cf-row"><span class="k">轨道</span><span class="v">'+esc(trackTxt[body.track]||body.track)+'</span></div>'+
+if(ab){
+  var appleMethod=body.apple_release_type==="MANUAL"?"手动发布（审核通过后不会自动上线）":
+    body.apple_release_type==="SCHEDULED"?"定时发布（"+ot.replace("T"," ")+"）":"自动发布（审核通过后立即上线）";
+  rows+='<div class="cf-row"><span class="k">Apple 发布方式</span><span class="v">'+esc(appleMethod)+'</span></div>';
+}
+if(hasG)rows+='<div class="cf-row"><span class="k">Google 轨道</span><span class="v">'+esc(trackTxt[body.track]||body.track)+'</span></div>'+
 '<div class="cf-row"><span class="k">Google 发布方式</span><span class="v">'+esc(rmTxt)+'</span></div>';
-rows+='<div class="cf-row"><span class="k">发布时间</span><span class="v">'+(ot?esc(ot.replace("T"," "))+'（定时发布）':'<b>提审通过后立即发布</b>')+'</span></div>';
-var h='<div class="overlay" id="pubCf" onclick="if(event.target===this)clh()"><div class="modal" style="--modal-min-w:420px"><p style="margin:var(--space-1) 0 var(--space-3);font-size:var(--font-title);font-weight:600">确认提交审核</p>'+rows+
-'<p class="muted" style="margin-top:var(--space-3)">确定后将提交以上平台审核，审核通过后按发布时间上线，请核对无误。</p>'+
+var hasOtherPlatforms=body.platform==="all"||plist.some(function(p){return p!=="google"&&p!=="apple"});
+if(hasOtherPlatforms&&!draftOnly)rows+='<div class="cf-row"><span class="k">'+(hasG||ab?"其他平台发布时间":"发布时间")+'</span><span class="v">'+(ot?esc(ot.replace("T"," "))+'（定时发布）':'审核通过后立即发布')+'</span></div>';
+var h='<div class="overlay" id="pubCf" onclick="if(event.target===this)clh()"><div class="modal" style="--modal-min-w:420px"><p style="margin:var(--space-1) 0 var(--space-3);font-size:var(--font-title);font-weight:600">'+(draftOnly?'仅保存鸿蒙草稿':'确认提交审核')+'</p>'+rows+
+'<p class="muted" style="margin-top:var(--space-3)">'+(draftOnly?'仅处理鸿蒙软件包，不提交审核，不提交其他平台，也不修改更新说明或定时设置。':'请核对各平台的发布设置。确认后将提交审核。')+'</p>'+
 '<div style="display:flex;gap:var(--space-2);justify-content:flex-end;margin-top:var(--space-4)"><button class="secondary" onclick="clh()">取消</button><button id="pubCfOk" onclick="doPub()">确定</button></div></div></div>';
-ST.PUBBODY=body;clh();var d=document.createElement("div");d.innerHTML=h;document.body.appendChild(d.firstElementChild)}
-function doPub(){var body=ST.PUBBODY,a=ST.cur;if(!body||!a){clh();return}ST.PUBBODY=null;clh();
+ST.PUBBODY=body;clh();var d=document.createElement("div");d.innerHTML=h;var modal=d.firstElementChild;document.body.appendChild(modal);if(needsPlan)checkHarmonyPlan(body,modal)}
+function doPub(){var body=ST.PUBBODY,a=ST.cur;if(!body||!a||body.app_id!==a.id){clh();return}
+if(body.harmony_version&&body.harmony_version.artifact_path&&(!body.harmony_action||!body.harmony_plan))return;
+ST.PUBBODY=null;clh();
 // 不再全局 busy(true) 锁页面：多应用可并行发布，切到其他应用立即可操作；
 // 同应用重复发布由服务端拦截并返回明确错误
-lg("== 提交审核 "+(a.name||a.id)+" ==");api("/api/publish",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){if(r.task_id){lg("任务: "+r.task_id);dlog("publish: 启动成功 tid="+r.task_id+" app="+a.id+" → 记入 RUNNING 并开始轮询");ST.RUNNING[a.id]={id:r.task_id,app_id:a.id,version_name:body.version_name||""};renderSb();startPoll(r.task_id,a.id)}else{dlog("publish: 启动失败 app="+a.id+" 响应="+JSON.stringify(r).slice(0,200));lg("启动失败: "+JSON.stringify(r),"err")}})}
+var draft=body.harmony_draft_only===true;
+lg('== '+(draft?'仅保存鸿蒙草稿':'提交审核')+' '+(a.name||a.id)+' ==');
+api(draft?'/api/harmony/draft':'/api/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){
+  if(!r.task_id){var msg=r.error||'未取得任务编号，请先核对任务记录';lg(msg,'err');toast(msg,'err');return}
+  lg('任务: '+r.task_id);ST.RUNNING[a.id]={id:r.task_id,app_id:a.id,version_name:body.version_name||''};renderSb();if(ST.cur&&ST.cur.id===a.id)startPoll(r.task_id,a.id);
+}).catch(function(){toast('请求结果未知，请先核对任务记录，勿重复提交','err')})}
 function renderTask(t){ST.LASTT=t;
 var stopBtn=$("tstop");if(stopBtn)stopBtn.style.display=((t.status==="running")&&isAdmin())?"":"none";
 var a=(ST.apps||[]).find(function(z){return z.id===t.app_id})||{};
@@ -602,7 +815,8 @@ $("tmeta").innerHTML=(targets.length?'<span class="tlabel">发布平台</span>':
   if(sel===p)cls+=" sel";
   return '<span class="'+cls+'" role="button" tabindex="0" data-plat="'+esc(p)+'" onclick="selTPlat(\''+esc(p)+'\')">'+esc(p)+mark+"</span>"}).join("");
 // === 当前阶段：选中平台显示其状态，否则显示整体 ===
-if(t.status==="done"){$("tstage").innerHTML=iconSvg("check")+"全部完成"}
+if(t.harmony_draft_only){$("tstage").textContent=t.status==="running"?"正在处理鸿蒙草稿，未提审":t.stage}
+else if(t.status==="done"){$("tstage").innerHTML=iconSvg("check")+"全部完成"}
 else if(t.status==="error"){$("tstage").innerHTML=iconSvg("cross")+" "+esc(t.stage||"有错误")}
 else if(sel){var st2=pst[sel];$("tstage").innerHTML=st2==="done"?iconSvg("check")+esc(sel)+" 完成":st2==="error"?iconSvg("cross")+esc(sel)+" 失败":iconSvg("bolt")+esc(sel)+" 发布中"}
 else{$("tstage").textContent=t.stage||"处理中…"}
@@ -677,10 +891,11 @@ function resetStatusChecks(){
 }
 function ds(){
   var a=ST.cur;if(!a||!a.package_name){toast("请选择应用","err");return}
+  var platforms=statusSelPlats();if(!platforms){toast("请先勾选查询平台","err");return}
   resetStatusChecks();var generation=statusGeneration;
   lg("== 查询状态 "+a.name+" ==");busy(true);$("shareBtn").classList.add("hide");
   $("sgSection").style.display="";$("sg").innerHTML="<div class=muted>查询中…</div>";
-  api("/api/status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:statusSelPlats()})}).then(function(r){
+  api("/api/status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app_id:a.id,platform:platforms})}).then(function(r){
     if(generation!==statusGeneration)return;
     if(!Array.isArray(r.statuses))throw new Error(r.error||"查询失败");
     renderStatusGrid(r.statuses,r.errors||[]);

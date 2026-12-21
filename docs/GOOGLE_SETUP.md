@@ -1,7 +1,11 @@
 # Google Play 服务账号创建指引（Google API 凭证）
 
-> 作用：让本工具能调用 **Google Play Developer API** 上传 AAB/APK、查询已上架版本与审核状态。
+> 作用：让本工具调用 **Google Play Developer API** 上传 AAB 并查询轨道信息。网页「Google AAB」可使用 Jenkins 或本地上传，两种方式共用本页的商店凭证。Jenkins Token 不能代替 Google 服务账号。
 > 预计耗时：10~20 分钟。需要：一个 Google 账号（已注册 Play Console 开发者）。
+
+## 看板上的 Google Play
+
+按应用包名配置 `google.apps` 后，刷新页面确认该应用的提审和查询列表中出现 Google Play。确认弹窗单列轨道及分阶段/全量方式，不套用国内平台的定时设置。生产轨道分阶段发布时可点「全量发布」；受理后只刷新该卡片，不重复请求发布。轨道状态不是官方审核结论，异常请到 Play Console 核实。
 
 ## 目标产物
 
@@ -77,7 +81,7 @@ chmod 600 ~/.config/appstore/google-play-service-account.json
 5. 弹出窗口勾选访问权限：
    - 查看应用信息（View app information）——必选，查询版本/审核状态
    - 管理并发布应用（Manage and publish apps）——发布需要
-   - 上传应用包（Upload app bundles）——上传 AAB/APK 需要
+- 上传应用包（Upload app bundles）——上传 AAB 需要
 6. 保存
 
 > 警告：如果这一步没做，工具调用会报 **403 forbidden / 权限不足**。

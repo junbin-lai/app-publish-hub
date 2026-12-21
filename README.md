@@ -5,7 +5,7 @@
 
 > ⭐ 如果这个项目对你有帮助，可以顺手点个**Star**，非常感谢！🫶
 
-上传一次 APK/AAB，勾选平台即可同时发布到 **华为 / OPPO / vivo / 小米 / 荣耀 / 腾讯应用宝 / Google Play**；
+从 Jenkins 选择构建或本地上传 APK、AAB、鸿蒙 APP，按应用已配置的平台提交审核：**华为 / OPPO / vivo / 小米 / 荣耀 / 腾讯应用宝 / Google Play**；
 苹果 App Store 则直接从 TestFlight 已上传的构建里选一个提交审核（不需要本机 ipa），
 并随时查看各平台**审核进度**与**线上版本号**。
 
@@ -14,16 +14,16 @@
 ## 核心能力
 
 - **8 大平台全覆盖**：发布 + 查询（Apple 走 App Store Connect 提交审核）
-- **统一发布模型**：一个应用配置 + 新 APK/AAB + 更新说明 → 选平台 → 一键发布
-- **平台多选发布**：App发布中枢可按勾选平台发布，「全选」含 App Store（需应用配置了 Apple 密钥）；全选 + 选一个 TestFlight 构建即可一次发布全部 8 个平台
-- **华为 Harmony 构建版本发布**：从 AGC「软件包管理」拉取已上传的 Harmony 版本，选择后直接提交审核；选了版本时华为会**同时**发 Android 包（有 APK）并提交 Harmony，只发 Harmony 时不需要本机安装包
+- **按应用选平台**：提审和查询分别显示当前应用已配置的平台。提审默认不选，查询默认全选；清空后必须重新勾选。平台凭证与 Jenkins 任务配置互不替代。
+- **独立选包**：国内 APK、Google AAB、鸿蒙 APP 可混用 Jenkins 与本地上传。列表优先展示包内版本和构建号；`#` 后是 Jenkins 构建编号，不能代替 `versionCode`。没有归档或 Jenkins 不可用时仍可手动上传。
+- **鸿蒙草稿与提审**：可沿用华为已关联的正式草稿，或选签名 `.app`，选包后自动只读比对。**仅保存草稿**可能替换真实草稿包，但不会送审或提交其他平台。新包的上传、绑定、提审已实现，真实端到端验证仍待完成。
 - **苹果 TestFlight 构建发布**：从 App Store Connect 拉取已上传构建（版本号 / 构建号 / 处理状态），选中后关联版本并提交审核，本机不需要 ipa
 - **AAB / APK 版本一致性提示**：两个包都上传时自动比对 versionName / versionCode，不一致在版本下方提示（仅提示，不阻止分别发布）
 - **更新说明三语言默认文案**：`config/board.json` 的 `release_notes.defaults` 可配置简体 / 繁体 / 英文预填文案，提交时自动映射为 Google 的 `zh-TW` 与 Apple 的 `zh-Hant`
 - **定时上线**：小米/OPPO/vivo/荣耀/华为/腾讯应用宝 均支持定时发布（应用宝限提审 6 小时后、30 天内）
 - **审核通过后立即上线**：华为定时上架版本可一键改为立即上架（on-shelf-time 接口），App发布中枢「待发布」状态卡提供「立即上线」按钮（其余平台官方未提供该 API）
 - **自动复用资料**：OPPO 更新版本时自动沿用现网图标/简介/截图，无需重传
-- **三态查询**：Google Play 区分「已上架 / 草稿未送审 / 审核中」
+- **发布后同步**：华为立即上线、Google 全量发布、Apple 立即发布受理后，仅复查当前卡片，最多 6 次；状态未同步不代表发布失败。
 - **状态总览**：Web 界面直观展示每个 App 在各平台的已上架版本，支持深色/浅色主题一键切换（自动记忆选择）；一键生成竖版「发布状态分享图」（自动带应用图标）并复制到剪贴板，可直接粘贴到微信/钉钉
 - **登录与权限**：`config/board.json` 配置账号后开启登录，三种角色 owner（全部应用 + 用户管理）/ publisher（发布员，仅授权应用）/ viewer（只读+查询），支持按应用授权（[App发布中枢手册](docs/WEB_GUIDE.md)）
 - **多应用并行发布**：不同应用可同时发布、互不打断，切换应用自动恢复各自进度，侧栏「运行中」角标；同应用重复发布会被拦截；全局上传并发上限防带宽打爆（`upload_concurrency`，默认 2）
@@ -37,13 +37,13 @@
 
 | 平台 | 查询 | 发布 | 定时上线 | 定时/手动修改立即上线 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| Google Play | ✅ | ✅ | ❌ | ❌ | 查询返回已上架 / 审核中 / 草稿三态；发布需 **AAB**（APK 已不被接受）；提交后默认自动送审 |
-| Apple App Store | ✅ | ✅ | ❌ | ✅ | 查询返回线上版本与审核状态，优先 App Store Connect API（`/v1/appStoreVersions`），未配密钥时回退 iTunes Lookup；发布从 TestFlight 已上传构建里选一个（`/v1/builds` → 关联版本 → 提交审核），本机不需要 ipa；本地化元数据自动从最近历史版本继承（含跨语言兜底）；版本为「待开发者发布」时状态卡出现「立即发布」按钮 |
+| Google Play | ✅ | ✅ | ❌ | ✅ 分阶段转全量 | 本工具提审使用 AAB；分阶段发布显示待发布，不能据此断定 Google 已审核通过。 |
+| Apple App Store | ✅ | ✅ | ✅ | ✅ | 查询返回线上版本与审核状态，优先 App Store Connect API（`/v1/appStoreVersions`），未配密钥时回退 iTunes Lookup；发布从 TestFlight 已上传构建里选一个（`/v1/builds` → 关联版本 → 提交审核），本机不需要 ipa；本地化元数据自动从最近历史版本继承（含跨语言兜底）；版本为「待开发者发布」时状态卡出现「立即发布」按钮 |
 | 小米应用商店 | ✅ | ✅ | ✅ | ❌ | X509 公钥 RSA 加密签名 |
 | OPPO 软件商店 | ✅ | ✅ | ✅ | ❌ | 更新自动复用现有发布资料 |
 | vivo 应用商店 | ✅ | ✅ | ✅ | ❌ | 上传 APK → 同步更新 |
 | 荣耀应用市场 | ✅ | ✅ | ✅ | ❌ | 审核结果含审核意见 |
-| 华为 AppGallery | ✅ | ✅ | ✅ | ✅ | Android：upload-url + multipart 直传 + app-file-info 绑定；Harmony：拉取 AGC 已上传构建 → 选择版本 → app-submit 提审（与 Android 包可在同一任务内一起发）；定时版本可用 on-shelf-time 立即上架 |
+| 华为 AppGallery | ✅ | ✅ | ✅ | ✅ | Android 用 APK；鸿蒙可选华为草稿或 Jenkins / 本地签名 APP。正式提交前核对版本和包 ID；预约版本支持立即上线。 |
 | 腾讯应用宝 | ✅ | ✅ | ✅ | ❌ | HmacSHA256 签名；更新走 API（仅已上线应用，每天限 50 次更新）；定时发布限提审 6 小时后、30 天内 |
 
 ## 项目结构
@@ -145,7 +145,9 @@ appstore web --port 8090 --credentials config/credentials.json --catalog apps/ca
 > 发结果卡片+状态分享图，群成员 @机器人 即可查询任一应用状态。创建与配置步骤见
 > [App发布中枢手册](docs/WEB_GUIDE.md)。
 
-在 App发布中枢上可：查看每个应用各平台已上架版本 / 选择平台一键发布 / 填版本号与更新说明 / 定时上线。
+首次使用建议先看[用户操作说明](docs/USER_GUIDE.md)。Jenkins 为可选项，按[配置指南](docs/CREDENTIALS_GUIDE.md)将[无密钥示例](config/example.jenkins.json)复制到服务端 `config/jenkins.json`，按应用 ID 映射任务。页面刷新后检查来源；未配置时无需额外操作。
+
+**注意**：普通启动是真实服务，换端口不会自动禁用发布。选择安装包、核对草稿不向商店写入；确认保存草稿、提交审核或立即上线会写入商店。
 
 ### 6. 命令行发布与查询
 
@@ -187,7 +189,8 @@ appstore --json status --app example-app --credentials config/credentials.json
 
 ## 详细文档
 
-- [凭证配置指南（含多应用）](docs/CREDENTIALS_GUIDE.md)
+- [简明使用手册](docs/USAGE.md) · [用户操作说明](docs/USER_GUIDE.md)
+- [凭证配置指南（含 Jenkins）](docs/CREDENTIALS_GUIDE.md) · [Google Play 配置](docs/GOOGLE_SETUP.md)
 - [App发布中枢使用手册](docs/WEB_GUIDE.md)
 - [CLI 参考手册](docs/CLI_REFERENCE.md)
 - [各平台接入清单](docs/STORE_ACCESS.md)
