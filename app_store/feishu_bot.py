@@ -30,7 +30,6 @@ import requests
 from . import board_config
 from .base import StoreError
 from .error_hints import failure_text
-from .models import AuditState
 
 try:
     import lark_oapi as lark  # noqa: N813
@@ -981,32 +980,38 @@ _NOTIFY_SCENARIOS_DEFAULT = {
     "draft_only": False,       # 只存了草稿未送审（如 Google 未勾自动送审）
 }
 
-_OPPO_STATUS_WAIT = 120
+_OPPO_STATUS_WAIT = 60
 _OPPO_STATUS_INTERVAL = 10
-_OPPO_STATUS_UNCONFIRMED = "已提交，审核状态待同步"
 
 
-def _wait_for_oppo_status(query: Callable, task: Dict[str, Any], statuses: List[Dict[str, Any]]) -> str:
-    """等本次版本的审核状态可查，并更新分享图里的 OPPO 状态。"""
+def _wait_for_oppo_status(query: Callable, task: Dict[str, Any], statuses: List[Dict[str, Any]]) -> None:
+    """只更新本次提审通知的分享图，不修改商店状态或发布结果。"""
     try:
         version_code = int(task.get("version_code") or 0)
     except (TypeError, ValueError):
         version_code = 0
     version_name = str(task.get("version_name") or "").strip()
-    if not (version_code or version_name):
-        return _OPPO_STATUS_UNCONFIRMED
-
     index = next((i for i, status in enumerate(statuses) if status.get("platform") == "oppo"), len(statuses))
+    current = statuses[index] if index < len(statuses) else {}
+    last_query_ok = bool(current)
+    live = {}
     deadline = time.monotonic() + _OPPO_STATUS_WAIT
     pool = ThreadPoolExecutor(max_workers=1)
     try:
         while True:
-            current = statuses[index] if index < len(statuses) else {}
+            if not (version_code or version_name):
+                last_query_ok = False
+                break
             matches = (current.get("current_version_code") == version_code if version_code
                        else current.get("current_version_name") == version_name)
             state = current.get("state")
-            if matches and state in ("reviewing", "pending", "published", "rejected"):
-                return AuditState(state).display_name
+            # OPPO 可能先同步构建号，审核字段仍沿用上个版本的「已上架」。
+            if matches and state in ("reviewing", "pending", "rejected"):
+                statuses[index:index + 1] = [current]
+                return
+            current_id = current.get('current_version_code' if version_code else 'current_version_name')
+            if current_id and not matches and state == 'published':
+                live = {key: current.get(key) or [] for key in ('live_version_names', 'live_version_codes')}
 
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1016,6 +1021,7 @@ def _wait_for_oppo_status(query: Callable, task: Dict[str, Any], statuses: List[
             if remaining <= 0:
                 break
             future = pool.submit(query, task.get("app_id"), "oppo")
+            last_query_ok = False
             if not wait([future], timeout=remaining).done:
                 break
             try:
@@ -1023,12 +1029,16 @@ def _wait_for_oppo_status(query: Callable, task: Dict[str, Any], statuses: List[
             except Exception as e:
                 _log(f"OPPO 提审状态回查失败: {e}")
                 continue
-            if refreshed:
-                statuses[index:index + 1] = refreshed
+            row = next((s for s in refreshed or [] if s.get('platform') == 'oppo'), None)
+            if row:
+                current = row
+                last_query_ok = True
     finally:
         # 查询还在等待网络响应时，通知也能在窗口结束后继续发送。
         pool.shutdown(wait=False, cancel_futures=True)
-    return _OPPO_STATUS_UNCONFIRMED
+    note = '状态同步中' if last_query_ok else '状态待确认'
+    statuses[index:index + 1] = [dict(live, platform='oppo', state='submitted',
+                                      audit_note=note, checked_at=current.get('checked_at', ''))]
 
 
 def notify_publish_finished(task: Dict[str, Any], app_name: str) -> str:
