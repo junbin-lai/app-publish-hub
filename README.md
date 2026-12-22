@@ -1,5 +1,9 @@
 # App 发布中枢（App Publish Hub）
 
+> **许可证：[MIT + NO CLAUDE（MITNC-1.0）](LICENSE)** · [上游项目](https://github.com/the-shop/mitnc)
+>
+> 本项目采用源码可见许可，不是标准 MIT 许可。第 2 条排除 Anthropic、其关联方及其他规定对象，并要求下游保留该限制。独立第三方为自身、非 Anthropic 目的使用工具的规则见第 2(c) 条。具体以许可正文为准。
+
 [![GitHub stars](https://img.shields.io/github/stars/junbin-lai/app-publish-hub?style=social)](https://github.com/junbin-lai/app-publish-hub/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/junbin-lai/app-publish-hub?style=social)](https://github.com/junbin-lai/app-publish-hub/network)
 

@@ -54,6 +54,14 @@ _BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.
 # App Store Connect API 端点
 _ASC_BASE = "https://api.appstoreconnect.apple.com/v1"
 
+
+class _AppleTransportError(StoreError):
+    """只有建连阶段的错误可确定业务请求还没发出。"""
+
+    def __init__(self, message, *, before_send=False):
+        super().__init__(message)
+        self.before_send = before_send
+
 # apps.apple.com 页面版本解析缓存：App发布中枢/飞书反复查询时避免每次抓大页面。
 # key=package_name, value=(expire_monotonic, version)。失败结果也缓存（短 TTL），
 # 防止网络抖动时每次都等 30s 超时。
@@ -515,11 +523,18 @@ class AppleAdapter(StoreAdapter):
             解析后的 JSON 响应 data
         """
         attempts = 5
+        transient_retries = 0
         last_error: Optional[StoreError] = None
         for attempt in range(attempts):
             try:
                 return self._asc_request_once(method, path, body)
             except StoreError as exc:
+                if isinstance(exc, _AppleTransportError):
+                    if (method != 'GET' and not exc.before_send) or transient_retries >= 2 or attempt == attempts - 1:
+                        raise
+                    transient_retries += 1
+                    time.sleep(2 ** (transient_retries - 1))
+                    continue
                 if "HTTP 401" not in str(exc) or attempt == attempts - 1:
                     raise
                 last_error = exc
@@ -550,11 +565,19 @@ class AppleAdapter(StoreAdapter):
         # 边缘节点判为 401 NOT_AUTHORIZED（同样的 token 用 http.client / curl 均正常）。
         parts = urllib.parse.urlsplit(url)
         path_q = parts.path + (("?" + parts.query) if parts.query else "")
-        conn = http.client.HTTPSConnection(parts.netloc, timeout=60, context=ssl.create_default_context())
+        conn = http.client.HTTPSConnection(parts.netloc, timeout=20, context=ssl.create_default_context())
+        phase = '建立连接'
+        endpoint = f'App Store Connect API {method} {parts.path}'
         try:
+            conn.connect()
+            conn.sock.settimeout(60)
+            phase = '发送请求'
             conn.request(method, path_q, body=data_bytes, headers=headers)
+            phase = '等待响应'
             resp = conn.getresponse()
             raw = resp.read().decode("utf-8", "replace")
+            if resp.status in (500, 502, 503, 504):
+                raise _AppleTransportError(f'{endpoint} 失败: HTTP {resp.status}，请先核对后台状态')
             if resp.status >= 400:
                 try:
                     detail: Any = json.loads(raw)
@@ -566,8 +589,16 @@ class AppleAdapter(StoreAdapter):
             return json.loads(raw) if raw else {}
         except StoreError:
             raise
+        except ssl.SSLCertVerificationError as e:
+            raise StoreError(f'{endpoint} 证书校验失败: {e}') from e
+        except (OSError, http.client.IncompleteRead) as e:
+            timeout = isinstance(e, TimeoutError) or getattr(e, 'winerror', None) == 10060 or 'WinError 10060' in str(e)
+            reason = '连接超时' if timeout else '网络中断'
+            extra = '本次请求尚未发送' if phase == '建立连接' else '结果未确认，请先核对后台状态'
+            raise _AppleTransportError(f'{endpoint} {phase}时{reason}（{extra}）: {e}',
+                                       before_send=phase == '建立连接') from e
         except Exception as e:
-            raise StoreError(f"App Store Connect API 请求失败: {e}")
+            raise _AppleTransportError(f'{endpoint} {phase}失败: {e}') from e
         finally:
             try:
                 conn.close()
@@ -997,6 +1028,8 @@ class AppleAdapter(StoreAdapter):
                 loc = (it.get("attributes") or {}).get("locale") or ""
                 if loc:
                     existing[loc] = {"id": it.get("id") or "", "attrs": it.get("attributes") or {}}
+        except _AppleTransportError:
+            raise
         except StoreError:
             existing = {}
 
@@ -1087,6 +1120,8 @@ class AppleAdapter(StoreAdapter):
                 f"/apps/{apple_app_id}/reviewSubmissions"
                 f"?filter[state]=READY_FOR_REVIEW&limit=10",
             )
+        except _AppleTransportError:
+            raise
         except StoreError:
             return ""
         for it in res.get("data") or []:
@@ -1102,6 +1137,8 @@ class AppleAdapter(StoreAdapter):
                 "GET",
                 f"/reviewSubmissions/{sub_id}/items?limit=50&include=appStoreVersion",
             )
+        except _AppleTransportError:
+            raise
         except StoreError:
             return False
         ids = set()
@@ -1157,6 +1194,9 @@ class AppleAdapter(StoreAdapter):
             }
             try:
                 self._asc_request("POST", "/reviewSubmissionItems", body=item_body)
+            except _AppleTransportError:
+                # 未收到回执并不代表添加失败，不能删除可能已包含项目的单据。
+                raise
             except Exception as e:
                 # 复用的旧提交单可能归属异常（历史误建的单挂不到版本所属 App，
                 # 且 Apple 不允许 DELETE，会一直留在 READY_FOR_REVIEW 列表里）：
@@ -1181,6 +1221,8 @@ class AppleAdapter(StoreAdapter):
                         "data": {"type": "reviewSubmissions", "id": sub_id}}
                     try:
                         self._asc_request("POST", "/reviewSubmissionItems", body=item_body)
+                    except _AppleTransportError:
+                        raise
                     except Exception as e2:
                         try:
                             self._asc_request("DELETE", f"/reviewSubmissions/{sub_id}")
@@ -1197,13 +1239,20 @@ class AppleAdapter(StoreAdapter):
                     raise StoreError(f"Apple 添加审核项目失败: {e}")
 
         # 正式提交审核
-        self._asc_request(
-            "PATCH", f"/reviewSubmissions/{sub_id}",
-            body={
-                "data": {
-                    "type": "reviewSubmissions",
-                    "id": sub_id,
-                    "attributes": {"submitted": True},
-                }
-            },
-        )
+        try:
+            self._asc_request('PATCH', f'/reviewSubmissions/{sub_id}', body={'data': {
+                'type': 'reviewSubmissions', 'id': sub_id, 'attributes': {'submitted': True},
+            }})
+        except _AppleTransportError as exc:
+            if exc.before_send:
+                raise
+            # 只回查目标版本，不重发 PATCH。查询失败时保留原始网络错误。
+            try:
+                data = self._asc_request_once('GET', f'/appStoreVersions/{version_id}').get('data') or {}
+                attrs = data.get('attributes') or {}
+                state = attrs.get('appStoreState') or attrs.get('appVersionState')
+                if data.get('id') == version_id and state in ('WAITING_FOR_REVIEW', 'IN_REVIEW'):
+                    return
+            except (StoreError, OSError, ValueError, AttributeError):
+                pass
+            raise

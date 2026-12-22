@@ -171,6 +171,28 @@ class HarmonyTests(unittest.TestCase):
             self.adapter.publish(self.release)
         self.adapter._post.assert_not_called()
 
+    def test_obs_china_endpoint(self):
+        host = 'example.obs.cn-north-2.myhuaweicloud.cn'
+        self.url['urlInfo']['url'] = 'https://' + host + '/file'
+        self.url['urlInfo']['headers']['Host'] = host
+        self.release.metadata['harmony_draft_only'] = True
+        self.adapter.publish(self.release)
+        self.upload.assert_called_once()
+        self.adapter._post.assert_not_called()
+
+    def test_obs_invalid_hosts(self):
+        from app_store.error_hints import error_hint
+        for host in ('fake-myhuaweicloud.cn', 'obs.myhuaweicloud.cn.invalid', 'user@obs.myhuaweicloud.cn',
+                     'obs.myhuaweicloud.cn:8080', 'obs.myhuaweicloud.cn'):
+            self.url['urlInfo']['url'] = 'https://' + host + '/file'
+            self.url['urlInfo']['headers']['Host'] = 'other.invalid'
+            self.adapter._get.side_effect = [self.url]
+            with self.assertRaises(StoreError) as error:
+                self.adapter.publish(self.release)
+            self.assertIn('未上传', error_hint('huawei', str(error.exception)))
+        self.upload.assert_not_called()
+        self.adapter._put.assert_not_called()
+
     def test_bad_obs(self):
         self.url['urlInfo']['url'] = 'http://127.0.0.1/'
         with self.assertRaises(StoreError):

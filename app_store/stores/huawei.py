@@ -546,12 +546,21 @@ class HuaweiAdapter(StoreAdapter):
         }, pkg)
         info = response.get('urlInfo') or {}
         url = info.get('url') or ''
-        target = urllib.parse.urlsplit(url)
-        if (target.scheme != 'https' or not (target.hostname or '').endswith('.myhuaweicloud.com')
-                or target.username is not None or info.get('method') != 'PUT'
-                or not info.get('objectId') or not isinstance(info.get('headers'), dict)):
-            raise StoreError('华为返回的 OBS 上传地址或参数不符合要求，已停止')
+        try:
+            target = urllib.parse.urlsplit(url)
+            valid = (target.scheme == 'https' and target.username is None
+                     and target.port in (None, 443) and not target.fragment
+                     and not any(ch.isspace() or ch in '\\%' for ch in target.netloc)
+                     and (target.hostname or '').endswith(('.myhuaweicloud.com', '.myhuaweicloud.cn')))
+        except (ValueError, TypeError, AttributeError):
+            valid = False
+        if not valid:
+            raise StoreError('华为 OBS 上传地址未通过安全校验，文件未上传')
+        if info.get('method') != 'PUT' or not info.get('objectId') or not isinstance(info.get('headers'), dict):
+            raise StoreError('华为 OBS 上传参数不完整或请求方式不支持，文件未上传')
         headers = requests.structures.CaseInsensitiveDict(info['headers'])
+        if 'Host' in headers and str(headers['Host']).lower() not in (target.hostname, target.netloc.lower()):
+            raise StoreError('华为 OBS 上传地址与签名 Host 不一致，文件未上传')
         headers.setdefault('Content-Type', 'application/octet-stream')
         headers['Content-Length'] = str(length)
         if step:

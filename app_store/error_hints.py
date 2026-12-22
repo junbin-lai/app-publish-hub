@@ -138,6 +138,10 @@ def _reason(text):
 def _apple(raw, state):
     if raw == '已手动停止':
         return raw
+    if re.search(r'winerror\s*10060|连接超时|timed? ?out', raw, re.I):
+        return _TIMEOUT
+    if '网络中断' in raw:
+        return '与苹果服务器的连接中断，请先核对 App Store Connect 的审核状态，避免重复提交。'
     issues = []
     if '本地化元数据缺失' in raw:
         for lang, field in re.findall(r'\b([a-z]{2}(?:-[A-Za-z]{2,4})?)\.(\w+)', raw):
@@ -208,6 +212,7 @@ _STORE_RULES = {
         (r'caller does not have permission|insufficientpermissions|permission_denied', _GOOGLE_PERMISSION),
     ],
     'huawei': [
+        (r'obs 上传地址|obs 上传参数', '华为返回的上传地址或签名参数未通过校验，鸿蒙包未上传、未送审。请检查发布中枢版本和 OBS 地址配置。'),
         (r'与 agc 当前待发布版本不一致', '所选鸿蒙版本与后台当前版本不一致。请在华为「软件包管理」中设为当前版本，或重新选择匹配的版本。'),
         (r'不是 harmonyos 应用|缺少? app_id|huawei_harmony_package', '请联系管理员核对鸿蒙应用的包名、应用编号和应用类型。'),
         (r'选择要提交的构建版本|需要 apk 包或 harmony', '请上传安卓安装包，或在鸿蒙构建列表中选择要提交的版本。'),
