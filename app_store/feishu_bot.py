@@ -60,6 +60,10 @@ _STATE: Dict[str, Any] = {
     "started": False,
 }
 
+# client 复用缓存：(app_id, app_secret) -> lark.Client
+_CLIENT_CACHE: Dict[tuple, Any] = {}
+_CLIENT_LOCK = threading.Lock()
+
 # 事件去重：message_id -> 首次处理时间（飞书重连切换时会重复推送同一事件）
 _DEDUP_TTL = 600  # 秒，超过则允许再次处理（同一 message_id 不会重复推送超过这个时间）
 _DEDUP_SEEN: Dict[str, float] = {}
@@ -117,7 +121,36 @@ def _log(msg: str) -> None:
 # ---- 消息 API 封装 ----
 
 def _client(app_id: str, app_secret: str):
-    return lark.Client.builder().app_id(app_id).app_secret(app_secret).build()
+    """按凭证缓存 client。
+
+    每次调用都新建 client 会重建连接池，无法复用 TLS 会话；本机实测飞书
+    单次完整请求可达 7 秒，频繁握手更容易撞上网关抖动。凭证不变就复用同一个。
+    """
+    key = (app_id, app_secret)
+    with _CLIENT_LOCK:
+        client = _CLIENT_CACHE.get(key)
+        if client is None:
+            client = lark.Client.builder().app_id(app_id).app_secret(app_secret).build()
+            _CLIENT_CACHE[key] = client
+        return client
+
+
+def _call_with_retry(fn, retries: int = 3):
+    """执行一次飞书 API 调用，网络层失败时退避重试。
+
+    只重试连接/超时这类「没拿到任何响应」的失败：飞书没有幂等键，
+    已经返回业务错误的调用重试也不会变好，直接抛出。
+    """
+    last = None
+    for attempt in range(retries):
+        try:
+            return fn()
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            last = exc
+            if attempt == retries - 1:
+                raise
+            time.sleep(0.8 * (2 ** attempt))
+    raise last  # pragma: no cover
 
 
 def _feishu_call(resp) -> None:
@@ -140,7 +173,7 @@ def upload_image(app_id: str, app_secret: str, png: bytes) -> str:
         )
         .build()
     )
-    resp = _client(app_id, app_secret).im.v1.image.create(req)
+    resp = _call_with_retry(lambda: _client(app_id, app_secret).im.v1.image.create(req))
     _feishu_call(resp)
     image_key = getattr(getattr(resp, "data", None), "image_key", "")
     if not image_key:
@@ -163,7 +196,7 @@ def send_message(app_id: str, app_secret: str, chat_id: str,
         )
         .build()
     )
-    resp = _client(app_id, app_secret).im.v1.message.create(req)
+    resp = _call_with_retry(lambda: _client(app_id, app_secret).im.v1.message.create(req))
     _feishu_call(resp)
 
 
@@ -212,7 +245,7 @@ def reply_message(app_id: str, app_secret: str, message_id: str,
         )
         .build()
     )
-    resp = _client(app_id, app_secret).im.v1.message.reply(req)
+    resp = _call_with_retry(lambda: _client(app_id, app_secret).im.v1.message.reply(req))
     _feishu_call(resp)
 
 
@@ -686,6 +719,9 @@ def _run_query_and_reply(app: Dict[str, Any], reply, config_path: str, at_user_i
             reply("image", json.dumps({"image_key": image_key}))
     except StoreError as e:
         _say(f"❌ 查询/发送失败：{_clip(str(e), 120)}")
+    except (requests.ConnectionError, requests.Timeout):
+        # 网络问题不该把 urllib3 的英文堆栈丢到群里，给一句能看懂的提示
+        _say("❌ 暂时连不上飞书或商店服务器（网络超时），请稍后重试。")
     except Exception as e:  # 兜底：机器人线程不能因单条指令崩掉
         _say(f"❌ 异常：{type(e).__name__}: {_clip(str(e), 120)}")
 

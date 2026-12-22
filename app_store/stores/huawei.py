@@ -31,6 +31,58 @@ _verified_drafts = {}
 _draft_lock = threading.Lock()
 
 
+# 连接和读取分别限时。重试不保证切换 DNS 结果或网络出口。
+_CONNECT_TIMEOUT = 20
+_READ_TIMEOUT = 60
+_COMPILE_PATH = '/api/publish/v3/package/compile/status'
+_VERSION_LIST_PATH = '/api/publish/v3/version/brief-info/list'
+_DRAFT_QUERIES = {('GET', '/api/publish/v3/app-info'), ('POST', _VERSION_LIST_PATH)}
+
+
+def _connection_failed(exc: BaseException) -> bool:
+    """判断异常是否发生在「连接尚未建立」阶段。
+
+    requests 把建连失败和读取中断都归为 ConnectionError/Timeout，
+    只能看 urllib3 的 reason 区分：连接没建立时 reason 是 NewConnectionError
+    （内部就是 ConnectTimeoutError）。这类请求肯定没到服务器，
+    重试不会造成重复绑定/重复提审；读取阶段的失败则不能重试。
+    """
+    import requests
+    reason = getattr(exc, "reason", None)
+    if reason is not None:
+        return type(reason).__name__ in ("NewConnectionError", "ConnectTimeoutError") \
+            or "NewConnectionError" in repr(reason) or "ConnectTimeout" in repr(reason)
+    # 没有 reason 时只能看类型：ConnectTimeout 一定是建连阶段；
+    # ConnectionError/ReadTimeout 可能是传输中断，保守按「不可重试」处理，
+    # 宁可失败让上层核对结果，也不能对非幂等接口重复发送。
+    return isinstance(exc, requests.ConnectTimeout)
+
+
+def _http_request(method: str, url: str, *, retries: int = 3, **kwargs) -> Any:
+    """仅明确的只读查询可重试读取中断；解包状态由外层轮询控制。"""
+    import requests
+    path = urllib.parse.urlsplit(url).path
+    draft_query = (method, path) in _DRAFT_QUERIES
+    if path == _COMPILE_PATH:
+        retries = 1
+    kwargs.setdefault("timeout", (_CONNECT_TIMEOUT, _READ_TIMEOUT))
+    last = None
+    for attempt in range(retries):
+        try:
+            return requests.request(method, url, **kwargs)
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            last = exc
+            if isinstance(exc, requests.exceptions.SSLError):
+                raise
+            if draft_query and attempt == retries - 1:
+                label = '版本列表' if path == _VERSION_LIST_PATH else '当前版本'
+                raise StoreError(f'华为草稿核对网络异常：{label}查询连续 {retries} 次未成功（{type(exc).__name__}），请刷新草稿核对，勿重复上传') from exc
+            if not draft_query and (not _connection_failed(exc) or attempt == retries - 1):
+                raise
+            time.sleep(0.8 * (2 ** attempt))
+    raise last  # pragma: no cover - 循环内必然 return 或 raise
+
+
 def _agc_time_utc8(text: Any):
     """AGC 返回的时间换算成北京时间（UTC+8），解析失败返回 None。
 
@@ -102,14 +154,13 @@ class HuaweiAdapter(StoreAdapter):
                 if cached and cached[1] - now > self._TOKEN_REFRESH_MARGIN:
                     return cached[0]
             cred = self._cred_for(pkg)
-            r = requests.post(
-                f"{_DOMAIN}/api/oauth2/v1/token",
+            r = _http_request(
+                "POST", f"{_DOMAIN}/api/oauth2/v1/token",
                 json={
                     "grant_type": "client_credentials",
                     "client_id": cred.get("client_id"),
                     "client_secret": cred.get("client_secret"),
                 },
-                timeout=30,
             )
             try:
                 d = r.json()
@@ -136,12 +187,11 @@ class HuaweiAdapter(StoreAdapter):
         }
 
     def _get(self, path: str, params: dict, pkg: str, *, pending_codes=()) -> dict:
-        import requests
-        r = requests.get(_DOMAIN + path, params=params, headers=self._headers(pkg), timeout=30)
+        r = _http_request("GET", _DOMAIN + path, params=params, headers=self._headers(pkg))
         if r.status_code == 401:
             # token 失效：强制刷新后重试一次
-            r = requests.get(_DOMAIN + path, params=params,
-                             headers=self._headers(pkg, force_refresh=True), timeout=30)
+            r = _http_request("GET", _DOMAIN + path, params=params,
+                              headers=self._headers(pkg, force_refresh=True))
         d = self._parse_json(r, path)
         if d.get("ret", {}).get("code") in pending_codes:
             return d
@@ -162,10 +212,9 @@ class HuaweiAdapter(StoreAdapter):
                 h.update(extra_headers)
             return h
 
-        r = requests.post(url, json=body, headers=_hdrs(), timeout=60)
+        r = _http_request("POST", url, json=body, headers=_hdrs())
         if r.status_code == 401:
-            r = requests.post(url, json=body,
-                              headers=_hdrs(True), timeout=60)
+            r = _http_request("POST", url, json=body, headers=_hdrs(True))
         d = self._parse_json(r, path)
         if d.get("ret", {}).get("code") != 0:
             raise StoreError("华为 " + path + ": " + str(d))
@@ -177,10 +226,10 @@ class HuaweiAdapter(StoreAdapter):
         url = _DOMAIN + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
-        r = requests.put(url, json=body, headers=self._headers(pkg), timeout=60)
+        r = _http_request("PUT", url, json=body, headers=self._headers(pkg))
         if r.status_code == 401:
-            r = requests.put(url, json=body,
-                             headers=self._headers(pkg, force_refresh=True), timeout=60)
+            r = _http_request("PUT", url, json=body,
+                              headers=self._headers(pkg, force_refresh=True))
         d = self._parse_json(r, path)
         if d.get("ret", {}).get("code") != 0:
             raise StoreError("华为 " + path + ": " + str(d))
@@ -433,13 +482,13 @@ class HuaweiAdapter(StoreAdapter):
 
         返回 [{version_name, version_code, build_version, version_id, package_id,
               state, release_type, update_time}]，按 versionCode 倒序。
-        Harmony 的正式包由开发同学先传到 AGC，看板这里只做「选哪个版本提交审核」。
+        这是只读查询，既用于选择已有草稿，也用于新包绑定后核对。
         """
         cred = self._cred_for(pkg)
         app_id = str(cred.get("app_id") or "")
         if not app_id:
             raise StoreError(f"华为凭证 apps[{pkg}] 缺少 app_id（HarmonyOS 发布必填）")
-        d = self._post("/api/publish/v3/version/brief-info/list", pkg,
+        d = self._post(_VERSION_LIST_PATH, pkg,
                        body={"packageName": pkg}, extra_headers={"appId": app_id})
         rows: List[Dict[str, Any]] = []
         for v in d.get("versionList") or []:
@@ -533,46 +582,66 @@ class HuaweiAdapter(StoreAdapter):
         return plan
 
     def _upload_harmony(self, app_id, pkg, path, digest, metadata):
-        """上传到 AGC 下发的 OBS URL，再用本次返回的 objectId 绑定正式版本。"""
+        """上传到 AGC 下发的 OBS URL，再用本次返回的 objectId 绑定正式版本。
+
+        OBS 的签名 URL 是一次性的，且 objectId 与本次上传绑定，
+        所以连接失败时必须「重新申请地址 + 重开文件从 0 传」，不能直接重发同一个 URL。
+        """
         import requests
         step = metadata.get('_step_cb')
         filename = os.path.basename(path)
         length = os.path.getsize(path)
-        if step:
-            step('获取鸿蒙 APP 上传地址…')
-        response = self._get('/api/publish/v2/upload-url/for-obs', {
-            'appId': app_id, 'fileName': filename, 'contentLength': length,
-            'releaseType': 1, 'sha256': digest,
-        }, pkg)
-        info = response.get('urlInfo') or {}
-        url = info.get('url') or ''
-        try:
-            target = urllib.parse.urlsplit(url)
-            valid = (target.scheme == 'https' and target.username is None
-                     and target.port in (None, 443) and not target.fragment
-                     and not any(ch.isspace() or ch in '\\%' for ch in target.netloc)
-                     and (target.hostname or '').endswith(('.myhuaweicloud.com', '.myhuaweicloud.cn')))
-        except (ValueError, TypeError, AttributeError):
-            valid = False
-        if not valid:
-            raise StoreError('华为 OBS 上传地址未通过安全校验，文件未上传')
-        if info.get('method') != 'PUT' or not info.get('objectId') or not isinstance(info.get('headers'), dict):
-            raise StoreError('华为 OBS 上传参数不完整或请求方式不支持，文件未上传')
-        headers = requests.structures.CaseInsensitiveDict(info['headers'])
-        if 'Host' in headers and str(headers['Host']).lower() not in (target.hostname, target.netloc.lower()):
-            raise StoreError('华为 OBS 上传地址与签名 Host 不一致，文件未上传')
-        headers.setdefault('Content-Type', 'application/octet-stream')
-        headers['Content-Length'] = str(length)
-        if step:
-            step('上传鸿蒙 APP…')
-        # OBS 使用自己的签名头，绝不发送 Connect API 的 OAuth 头，也不允许重定向。
-        try:
-            with ProgressFile(path, length, metadata.get('_progress_cb')) as stream:
-                result = requests.put(url, headers=headers, data=stream, timeout=300, allow_redirects=False)
-                if result.status_code != 200 or stream.tell() != length:
-                    raise StoreError(f'鸿蒙 APP 上传未完成（HTTP {result.status_code}），未绑定草稿')
-        except requests.RequestException as exc:
-            raise StoreError(f'鸿蒙 APP 上传异常（{type(exc).__name__}），未绑定草稿') from None
+        info = None
+        # 仅当「连接/传输中断、文件未完整送达」时重来一次；拿到任何 HTTP 响应都不重试，
+        # 因为此时 OBS 可能已收下文件，重传会浪费带宽且可能覆盖 objectId 关联。
+        for attempt in range(1, 4):
+            if step:
+                step('获取鸿蒙 APP 上传地址…' if attempt == 1
+                     else f'上传中断，重新申请地址后第 {attempt} 次重试…')
+            response = self._get('/api/publish/v2/upload-url/for-obs', {
+                'appId': app_id, 'fileName': filename, 'contentLength': length,
+                'releaseType': 1, 'sha256': digest,
+            }, pkg)
+            candidate = response.get('urlInfo') or {}
+            url = candidate.get('url') or ''
+            try:
+                target = urllib.parse.urlsplit(url)
+                valid = (target.scheme == 'https' and target.username is None
+                         and target.port in (None, 443) and not target.fragment
+                         and not any(ch.isspace() or ch in '\\%' for ch in target.netloc)
+                         and (target.hostname or '').endswith(('.myhuaweicloud.com', '.myhuaweicloud.cn')))
+            except (ValueError, TypeError, AttributeError):
+                valid = False
+            if not valid:
+                raise StoreError('华为 OBS 上传地址未通过安全校验，文件未上传')
+            if (candidate.get('method') != 'PUT' or not candidate.get('objectId')
+                    or not isinstance(candidate.get('headers'), dict)):
+                raise StoreError('华为 OBS 上传参数不完整或请求方式不支持，文件未上传')
+            headers = requests.structures.CaseInsensitiveDict(candidate['headers'])
+            if 'Host' in headers and str(headers['Host']).lower() not in (target.hostname, target.netloc.lower()):
+                raise StoreError('华为 OBS 上传地址与签名 Host 不一致，文件未上传')
+            headers.setdefault('Content-Type', 'application/octet-stream')
+            headers['Content-Length'] = str(length)
+            if step:
+                step('上传鸿蒙 APP…')
+            # OBS 使用自己的签名头，绝不发送 Connect API 的 OAuth 头，也不允许重定向。
+            try:
+                with ProgressFile(path, length, metadata.get('_progress_cb')) as stream:
+                    result = requests.put(url, headers=headers, data=stream,
+                                          timeout=(_CONNECT_TIMEOUT, 300), allow_redirects=False)
+                    if result.status_code != 200 or stream.tell() != length:
+                        raise StoreError(f'鸿蒙 APP 上传未完成（HTTP {result.status_code}），未绑定草稿')
+            except StoreError:
+                raise
+            except requests.RequestException as exc:
+                if not _connection_failed(exc) or attempt == 3:
+                    raise StoreError(f'鸿蒙 APP 上传异常（{type(exc).__name__}），未绑定草稿') from None
+                time.sleep(0.8 * (2 ** (attempt - 1)))
+                continue
+            info = candidate
+            break
+        if info is None:
+            raise StoreError('鸿蒙 APP 上传未完成，未绑定草稿')
         if step:
             step('已上传文件，绑定前再次检查华为草稿…')
         self._confirm_plan(pkg, metadata['harmony_version'], metadata)
@@ -587,12 +656,28 @@ class HuaweiAdapter(StoreAdapter):
         return package_id
 
     def _wait_harmony_compile(self, app_id, pkg, package_id, step):
+        import requests
         pending = (204144719, 204144727)
-        for attempt in range(31):
+        failures = checks = 0
+        deadline = time.monotonic() + 600
+        while checks < 31 and time.monotonic() < deadline:
             if step:
-                step(f'等待鸿蒙软件包解析（{attempt + 1}/31）…')
-            data = self._get('/api/publish/v3/package/compile/status',
-                             {'appId': app_id, 'pkgIds': package_id}, pkg, pending_codes=pending)
+                step(f'等待鸿蒙软件包解析（{checks + 1}/31）…')
+            try:
+                data = self._get(_COMPILE_PATH, {'appId': app_id, 'pkgIds': package_id},
+                                 pkg, pending_codes=pending)
+            except requests.exceptions.SSLError:
+                raise
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                failures += 1
+                if failures >= 3 or time.monotonic() >= deadline:
+                    raise StoreError(f'鸿蒙解析状态查询中断：连续 {failures} 次网络异常，软件包已绑定，解析结果未确认，未提审') from exc
+                if step:
+                    step(f'解析状态查询网络异常（{failures}/3），10 秒后继续查询同一软件包，不重新上传')
+                time.sleep(10)
+                continue
+            failures = 0
+            checks += 1
             if data['ret']['code'] not in pending:
                 states = [s for s in data.get('pkgStateList') or [] if str(s.get('pkgId')) == package_id]
                 if len(states) != 1:
@@ -602,9 +687,9 @@ class HuaweiAdapter(StoreAdapter):
                     return
                 if type(status) is not int or status != 1:
                     raise StoreError(f"华为鸿蒙软件包解析失败或状态未知：{states[0].get('errorCode', status)}，未提审")
-            if attempt < 30:
+            if checks < 31 and time.monotonic() < deadline:
                 time.sleep(10)
-        raise StoreError('华为鸿蒙软件包解析超时，已绑定但未提审，请核对草稿后再操作')
+        raise StoreError('鸿蒙解析等待结束：软件包已绑定，解析结果未确认，未提审')
 
     def _publish_harmony(self, release: Release, cred: dict, pkg: str,
                          dry_run: bool = False) -> SubmitResult:
@@ -644,7 +729,7 @@ class HuaweiAdapter(StoreAdapter):
             else:
                 try:
                     package_id = self._upload_harmony(app_id, pkg, sel['artifact_path'], digest, release.metadata)
-                    if scb: scb('已绑定华为草稿，尚未提审')
+                    if scb: scb(f'已绑定华为草稿，尚未提审（packageId={package_id}）')
                     self._wait_harmony_compile(app_id, pkg, package_id, scb)
                 except TaskKilledError:
                     raise

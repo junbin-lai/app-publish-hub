@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
+import requests
+
 from app_store.base import StoreError, TaskKilledError
 from app_store.harmony_meta import read_harmony_meta
 from app_store.models import Release
@@ -96,6 +98,60 @@ class HarmonyTests(unittest.TestCase):
             body={'fileName': 'release.app', 'objectId': 'object'})
         self.adapter._post.assert_called_once_with('/api/publish/v3/app-submit', 'example.app', query={'appId':'app'},
             body={'releaseType': 1, 'releasePhase': 0}, extra_headers={'appId':'app'})
+
+    @patch('time.sleep')
+    def test_compile_recovers_without_reupload(self, sleep):
+        self.adapter._get.side_effect = [self.url, requests.ConnectTimeout(), requests.ReadTimeout(),
+            {'ret': {'code': 204144719}}, requests.ConnectionError(), self.ready, self.info]
+        self.adapter.publish(self.release)
+        self.assertEqual(sleep.call_count, 4)
+        self.assertEqual([c.args[1]['pkgIds'] for c in self.adapter._get.call_args_list[1:-1]], ['P'] * 5)
+        self.upload.assert_called_once()
+        self.adapter._put.assert_called_once()
+        self.adapter._post.assert_called_once()
+
+    @patch('time.sleep')
+    def test_compile_unconfirmed_stops_before_submit(self, sleep):
+        from app_store.error_hints import error_hint
+        self.adapter._get.side_effect = [self.url] + [requests.ConnectTimeout()] * 3
+        self.release.metadata['_step_cb'] = Mock()
+        with self.assertRaisesRegex(StoreError, '连续 3 次') as err:
+            self.adapter.publish(self.release)
+        self.assertIn('未确认解析结果', error_hint('huawei', str(err.exception)))
+        self.assertIn('packageId=P', str(self.release.metadata['_step_cb'].call_args_list))
+        self.assertEqual(sleep.call_count, 2)
+        self.upload.assert_called_once()
+        self.adapter._put.assert_called_once()
+        self.adapter._post.assert_not_called()
+
+    @patch('time.sleep')
+    def test_existing_draft_retries_only_list(self, sleep):
+        self.release.metadata['harmony_version'] = dict(self.selection, version_id='V', package_id='P')
+        for key in ('artifact_path', 'sha256'):
+            del self.release.metadata['harmony_version'][key]
+        self.adapter._get.side_effect = [self.info]
+        del self.adapter.list_harmony_versions, self.adapter._post
+        self.adapter._headers = Mock(return_value={})
+        response = Mock(status_code=200)
+        response.json.return_value = {'ret': {'code': 0}, 'versionList': [dict(versionId='V', state=7,
+            releaseType=1, packageList=[dict(packageId='P', versionName='1.1', versionCode=21)])]}
+        with patch('requests.request', side_effect=[requests.ConnectTimeout(), requests.ReadTimeout(),
+                                                    response, response]) as req:
+            self.adapter.publish(self.release)
+        self.assertEqual([c.args[1].split('/')[-1] for c in req.call_args_list], ['list'] * 3 + ['app-submit?appId=app'])
+        self.upload.assert_not_called()
+        self.adapter._put.assert_not_called()
+
+    @patch('time.sleep')
+    def test_list_unavailable_no_submit(self, sleep):
+        del self.adapter.list_harmony_versions, self.adapter._post
+        self.adapter._headers = Mock(return_value={})
+        with patch('requests.request', side_effect=requests.ConnectTimeout()) as req:
+            with self.assertRaisesRegex(StoreError, '版本列表查询连续 3 次'):
+                self.adapter.publish(self.release)
+        self.assertEqual([c.args[1].split('/')[-1] for c in req.call_args_list], ['list'] * 3)
+        self.upload.assert_called_once()
+        self.adapter._put.assert_called_once()
 
     def test_old_draft_no_upload(self):
         self.release.metadata['harmony_version'] = dict(version_name='1.1', version_code=21, version_id='V')
