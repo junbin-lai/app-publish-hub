@@ -28,7 +28,7 @@ from typing import Any, Dict, List
 
 from ..base import StoreAdapter, StoreError
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, short_schedule, utcnow_iso
-from ..upload_progress import make_multipart_monitor
+from ..upload_progress import apk_upload_name, make_multipart_monitor
 
 _DOMAIN = "https://developer-api.vivo.com.cn/router/rest"
 _REPORT_URL = re.compile(
@@ -246,7 +246,7 @@ class VivoAdapter(StoreAdapter):
                     f = open(apk_path, "rb")
                     try:
                         fields = list(params.items()) + [
-                            ("file", (apk_path.split("/")[-1], f, "application/vnd.android.package-archive")),
+                            ("file", (apk_upload_name(apk_path), f, "application/vnd.android.package-archive")),
                         ]
                         body = make_multipart_monitor(fields, file_size, cb)
                         # 连接 30s + 读取 1200s：vivo 上传本身慢（20-30 分钟），
@@ -256,7 +256,7 @@ class VivoAdapter(StoreAdapter):
                         f.close()
                 else:
                     with open(apk_path, "rb") as f:
-                        files = {"file": (apk_path.split("/")[-1], f, "application/vnd.android.package-archive")}
+                        files = {"file": (apk_upload_name(apk_path), f, "application/vnd.android.package-archive")}
                         resp = req.post(_DOMAIN, data=params, files=files, timeout=(30, 1200))
                 break
             except (req.exceptions.ConnectionError, req.exceptions.Timeout) as e:

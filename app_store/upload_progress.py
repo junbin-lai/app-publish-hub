@@ -7,7 +7,22 @@
 """
 from __future__ import annotations
 
+import hashlib
+import ntpath
+import re
 from typing import Any, Callable, List, Optional, Tuple
+
+
+def apk_upload_name(path: str) -> str:
+    """商店请求专用 APK 文件名，含扩展名最多 64 字节，不改本地路径。"""
+    name = ntpath.basename(path)
+    if re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,59}\.apk', name):
+        return name
+    # 保留可读前缀，加原名摘要区分前缀相同、随机后缀不同的构建。
+    stem = re.sub(r'[^A-Za-z0-9_.-]+', '_', ntpath.splitext(name)[0])
+    prefix = stem.strip('._-')[:47].rstrip('._-') or 'package'
+    suffix = hashlib.sha256(name.encode('utf-8', 'surrogatepass')).hexdigest()[:12]
+    return f'{prefix}-{suffix}.apk'
 
 
 class ProgressFile:

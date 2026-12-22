@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from ..base import StoreAdapter, StoreError
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, short_schedule, utcnow_iso
-from ..upload_progress import make_multipart_monitor
+from ..upload_progress import apk_upload_name, make_multipart_monitor
 
 _DOMAIN = "https://oop-openapi-cn.heytapmobi.com"
 
@@ -119,6 +119,7 @@ class OPPOAdapter(StoreAdapter):
         图标与截图的正确 type 取值待确认（官方文档未明确，先按用途区分传入）。"""
         import requests as req
         file_size = os.path.getsize(file_path)
+        upload_name = apk_upload_name(file_path) if file_type == 'apk' else os.path.basename(file_path)
         # 上传自动重试：仅连接中断/超时重试（每次重取上传地址+签名、重开文件从 0 重传）；
         # 拿到任何 HTTP 响应（成功或业务报错）都不重试，与荣耀/应用宝的重连策略一致。
         resp = None
@@ -133,14 +134,14 @@ class OPPOAdapter(StoreAdapter):
                         fields = [
                             ("sign", upload_sign),
                             ("type", file_type),
-                            ("file", (os.path.basename(file_path), f, "application/octet-stream")),
+                            ("file", (upload_name, f, "application/octet-stream")),
                         ]
                         body = make_multipart_monitor(fields, file_size, cb)
                         resp = req.post(upload_url, data=body, headers={"Content-Type": body.content_type}, timeout=600)
                 else:
                     with open(file_path, "rb") as f:
                         resp = req.post(upload_url, data={"sign": upload_sign, "type": file_type},
-                                        files={"file": (os.path.basename(file_path), f)}, timeout=600)
+                                        files={"file": (upload_name, f)}, timeout=600)
                 break
             except (req.ConnectionError, req.Timeout) as e:
                 last_err = e

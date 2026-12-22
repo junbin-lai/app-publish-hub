@@ -32,7 +32,7 @@ from typing import Any, Dict, List
 
 from ..base import StoreAdapter, StoreError
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, short_schedule, utcnow_iso
-from ..upload_progress import ProgressFile
+from ..upload_progress import ProgressFile, apk_upload_name
 
 _DOMAIN = "https://p.open.qq.com/open_file/developer_api"
 
@@ -151,7 +151,7 @@ class QQAdapter(StoreAdapter):
             scb("获取应用宝上传凭证…")
         info = self._api("/get_file_upload_info", {
             "pkg_name": pkg, "app_id": app_id,
-            "file_type": "apk", "file_name": os.path.basename(apk),
+            "file_type": "apk", "file_name": apk_upload_name(apk),
         })
         pre_sign_url = info.get("pre_sign_url") or ""
         serial = info.get("serial_number") or ""

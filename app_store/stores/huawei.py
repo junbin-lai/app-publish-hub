@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Tuple
 from ..base import StoreAdapter, StoreError, TaskKilledError
 from ..harmony_meta import read_harmony_meta
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, short_schedule, utcnow_iso
-from ..upload_progress import ProgressFile, make_multipart_monitor
+from ..upload_progress import ProgressFile, apk_upload_name, make_multipart_monitor
 
 _DOMAIN = "https://connect-api.cloud.huawei.com"
 # 仅信任本进程实际上传且回读核验成功的绑定；重启或切包后退回人工确认。
@@ -876,7 +876,9 @@ class HuaweiAdapter(StoreAdapter):
         import requests
         file_size = os.path.getsize(apk)
         pc = (release.metadata or {}).get("_progress_cb")
-        apk_name = os.path.basename(apk)
+        apk_name = apk_upload_name(apk)
+        if scb and apk_name != os.path.basename(apk):
+            scb(f'华为上传和绑定使用短文件名：{apk_name}')
         # 上传自动重试：仅连接中断/超时重试（每次重取上传地址+authCode、重开文件从 0 重传）；
         # 拿到任何 HTTP 响应（成功或业务报错）都不重试，与荣耀/应用宝/OPPO 的重连策略一致。
         r_up = None

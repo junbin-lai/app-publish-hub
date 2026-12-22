@@ -212,6 +212,7 @@ _STORE_RULES = {
         (r'caller does not have permission|insufficientpermissions|permission_denied', _GOOGLE_PERMISSION),
     ],
     'huawei': [
+        (r'parameter\(filename\) error.{0,80}length between 1 and 64', '华为未接受安装包文件名，要求含扩展名在内为 1–64 个字符。请检查上传文件名后重试。'),
         (r'鸿蒙解析状态查询中断|鸿蒙解析等待结束', '鸿蒙包已上传并绑定，暂未确认解析结果，未提审。请在华为后台核对解析状态，无需立即重传。'),
         (r'华为草稿核对网络异常', '网络异常，暂时无法核对华为草稿。请刷新「华为草稿」并确认关联包，不要直接重新上传。'),
         (r'华为鸿蒙软件包解析失败或状态未知', '华为返回解析失败或未知状态，未提审。请查看软件包解析详情。'),

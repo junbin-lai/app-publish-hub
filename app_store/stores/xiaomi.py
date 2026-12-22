@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from ..base import StoreAdapter, StoreError
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, utcnow_iso
-from ..upload_progress import make_multipart_monitor
+from ..upload_progress import apk_upload_name, make_multipart_monitor
 
 # 官方示例常量
 DOMAIN = "https://api.developer.xiaomi.com/devupload"
@@ -241,7 +241,7 @@ class XiaomiAdapter(StoreAdapter):
                     f = open(apk, "rb")
                     try:
                         fields = list(req_data.items()) + [
-                            ("apk", (os.path.basename(apk), f, "application/octet-stream")),
+                            ("apk", (apk_upload_name(apk), f, "application/octet-stream")),
                         ]
                         body = make_multipart_monitor(fields, file_size, pc)
                         resp = _req.post(PUSH_URL, data=body, headers={"Content-Type": body.content_type}, timeout=300)
@@ -250,7 +250,7 @@ class XiaomiAdapter(StoreAdapter):
                 else:
                     with open(apk, "rb") as f:
                         resp = _req.post(PUSH_URL, data=req_data,
-                                         files={"apk": (os.path.basename(apk), f)}, timeout=300)
+                                         files={"apk": (apk_upload_name(apk), f)}, timeout=300)
                 break
             except (_req.ConnectionError, _req.Timeout) as e:
                 last_err = e

@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..base import StoreAdapter, StoreError
 from ..models import AuditState, Platform, Release, SubmitResult, StoreStatus, short_schedule, utcnow_iso
-from ..upload_progress import make_multipart_monitor
+from ..upload_progress import apk_upload_name, make_multipart_monitor
 
 _IAM_URL = "https://iam.developer.honor.com/auth/token"
 _OPENAPI = "https://appmarket-openapi-drcn.cloud.honor.com/openapi/v1/publish"
@@ -221,7 +221,7 @@ class HonorAdapter(StoreAdapter):
             raise StoreError(f"荣耀 APK 不存在: {apk}")
         pkg = release.package_name
         fs = os.path.getsize(apk)
-        apk_name = os.path.basename(apk)
+        apk_name = apk_upload_name(apk)
 
         # 0) 获取 APPID + 现网资料（更新应用复用）
         if scb: scb("获取荣耀 appId…")
