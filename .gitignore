@@ -73,7 +73,8 @@ deploy/
 docs/bug修复清单.md
 docs/代码审查报告.md
 docs/UI审计报告.md
-
+docs/WEB_GUIDE.md
+docs/USER_GUIDE.md
 # 本地临时文档（AI 生成分析/清单等，不入库）
 tmpdoc/
 
