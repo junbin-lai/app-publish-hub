@@ -901,54 +901,22 @@ class AppleAdapter(StoreAdapter):
         description / keywords / supportUrl 必须有值，因此需要从上一次发布过的
         版本复制这些元数据。
         """
-        try:
-            res = self._asc_request(
-                "GET", f"/apps/{apple_app_id}/appStoreVersions?limit=200"
-                       f"&fields[appStoreVersions]=createdDate,versionString")
-        except StoreError:
+        res = self._asc_request(
+            "GET", f"/apps/{apple_app_id}/appStoreVersions?filter[platform]=IOS&limit=200"
+                   "&fields[appStoreVersions]=createdDate,appStoreState")
+        live = [it for it in res.get("data") or [] if it.get("id") != version_id
+                and (it.get("attributes") or {}).get("appStoreState") in self._LIVE_STATES]
+        if not live:
             return {}
-        items = [it for it in (res.get("data") or []) if it.get("id") != version_id]
-        items.sort(key=lambda it: (it.get("attributes") or {}).get("createdDate") or "", reverse=True)
-        for it in items:
-            vid = it.get("id") or ""
-            if not vid:
-                continue
-            try:
-                locs = self._asc_request(
-                    "GET", f"/appStoreVersions/{vid}/appStoreVersionLocalizations?limit=200")
-            except StoreError:
-                continue
-            tpl: Dict[str, Dict[str, str]] = {}
-            for lo in locs.get("data") or []:
-                attrs = lo.get("attributes") or {}
-                loc = attrs.get("locale") or ""
-                if not loc:
-                    continue
-                vals = {k: (attrs.get(k) or "") for k in self._L10N_COPYABLE}
-                if any(vals.values()):
-                    tpl[loc] = vals
-            if tpl:
-                return tpl
-        return {}
-
-    @staticmethod
-    def _pick_template(tpl: Dict[str, Dict[str, str]], locale: str) -> Dict[str, str]:
-        """为某个语言选模板：优先同语言，其次中文互转，最后回退英文/任意语言。
-
-        常见情况：应用只配了 zh-Hant 和 en-US，但更新说明传的是简体。
-        此时若直接新建 zh-Hans，Apple 会因 description/keywords/supportUrl
-        为空而拒绝提交，所以用最接近的语言补齐这些必填元数据。
-        """
-        if locale in tpl:
-            return tpl[locale]
-        prefer = {"zh-Hans": ("zh-Hant",), "zh-Hant": ("zh-Hans",)}
-        for p in prefer.get(locale, ()):
-            if p in tpl:
-                return tpl[p]
-        for p in ("en-US", "zh-Hant", "zh-Hans"):
-            if p in tpl:
-                return tpl[p]
-        return next(iter(tpl.values())) if tpl else {}
+        latest = max(live, key=lambda it: it["attributes"].get("createdDate") or "")
+        locs = self._asc_request(
+            "GET", f"/appStoreVersions/{latest['id']}/appStoreVersionLocalizations?limit=200")
+        tpl: Dict[str, Dict[str, str]] = {}
+        for lo in locs.get("data") or []:
+            attrs = lo.get("attributes") or {}
+            if attrs.get("locale"):
+                tpl[attrs["locale"]] = {k: attrs.get(k) or "" for k in self._L10N_COPYABLE}
+        return tpl
 
     _RELEASE_TYPES = {"MANUAL": "手动（审核通过后待开发者发布）", "AUTOMATIC": "自动（审核通过后立即上线）",
                       "SCHEDULED": "定时（审核通过后到点上线）"}
@@ -1017,49 +985,39 @@ class AppleAdapter(StoreAdapter):
         en = (l10n.get("en-US") or "").strip()
         if en:
             notes["en-US"] = en
-        if not notes:
-            return
-
         existing: Dict[str, Dict[str, Any]] = {}
-        try:
-            res = self._asc_request(
-                "GET", f"/appStoreVersions/{version_id}/appStoreVersionLocalizations?limit=200")
-            for it in res.get("data") or []:
-                loc = (it.get("attributes") or {}).get("locale") or ""
-                if loc:
-                    existing[loc] = {"id": it.get("id") or "", "attrs": it.get("attributes") or {}}
-        except _AppleTransportError:
-            raise
-        except StoreError:
-            existing = {}
+        res = self._asc_request(
+            "GET", f"/appStoreVersions/{version_id}/appStoreVersionLocalizations?limit=200")
+        for it in res.get("data") or []:
+            loc = (it.get("attributes") or {}).get("locale") or ""
+            if loc:
+                existing[loc] = {"id": it["id"], "attrs": it["attributes"]}
 
         tpl = self._l10n_template(apple_app_id, version_id)
 
-        # 目标语言 = 本次要写更新说明的语言 + 历史版本里已有的全部语言。
-        # 历史版本可能有十几二十种语言，新建版本时这些语言不会自动出现，
-        # 需要按历史元数据逐个补建，否则商店对应语种的页面会退回主语言。
-        targets: List[str] = list(notes.keys())
-        for loc in list(tpl.keys()) + list(existing.keys()):
-            if loc not in targets:
-                targets.append(loc)
+        # 看板文案不决定上架语言，只补建上一已上架版本中已有的语言。
+        targets = dict.fromkeys([*existing, *tpl])
+        if not targets:
+            raise StoreError("Apple 未找到可用的本地化语言，请先在 App Store Connect 配置当前版本语言")
 
         # 第一阶段：算出每个语言要写的属性，顺带收集无法补齐的必填项
         plan: List[Tuple[str, str, Dict[str, Any]]] = []  # (locale, 现有 id, 属性)
         missing: List[str] = []
         for locale in targets:
             cur = existing.get(locale)
-            src = self._pick_template(tpl, locale)
+            src = tpl.get(locale, {})
             has_note = locale in notes
             if cur:
                 attrs: Dict[str, Any] = {}
                 if has_note:
                     attrs["whatsNew"] = notes[locale]
+                elif not (cur["attrs"].get("whatsNew") or "").strip() and src.get("whatsNew", "").strip():
+                    attrs["whatsNew"] = src["whatsNew"]
                 for k in self._L10N_REQUIRED:
                     if not (cur["attrs"].get(k) or "").strip():
                         if src.get(k):
                             attrs[k] = src[k]
-                        elif has_note:
-                            # 本次要写更新说明却补不齐必填 → 提交必然 409，提前报错
+                        else:
                             missing.append(f"{locale}.{k}")
                 if attrs:
                     plan.append((locale, cur["id"] or "", attrs))
@@ -1073,9 +1031,7 @@ class AppleAdapter(StoreAdapter):
                 attrs["whatsNew"] = notes[locale]
             lack = [k for k in self._L10N_REQUIRED if not attrs.get(k)]
             if lack:
-                if has_note:
-                    missing.extend(f"{locale}.{k}" for k in lack)
-                # 纯同步的历史语言若元数据本身不全就跳过，避免阻塞发布
+                missing.extend(f"{locale}.{k}" for k in lack)
                 continue
             plan.append((locale, "", attrs))
 
